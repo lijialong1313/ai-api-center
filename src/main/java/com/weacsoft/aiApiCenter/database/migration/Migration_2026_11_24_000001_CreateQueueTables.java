@@ -15,7 +15,7 @@ import com.weacsoft.jaravel.vendor.migration.Schema;
  * 依赖 jar 会被整体跳过，因此该内置迁移在开发与打包两种运行时都不会被自动执行。
  * <p>
  * 为保证 {@code jaravel.queue.driver=database} 在任何部署形态下（含
- * 单机、无 Redis）开箱可用，这里由应用侧声明同一结构的建表迁移，
+ * 单机、无 Redis）均可直接使用，这里由应用侧声明同一结构的建表迁移，
  * 放在应用自身的 {@code BOOT-INF/classes/} 内，从而在启动的
  * {@code auto-run} 阶段可靠执行。
  * <p>

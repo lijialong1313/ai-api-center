@@ -29,7 +29,7 @@ public class ApiKey extends BaseModel<ApiKey, Long> {
     @Column(name = "key_hash")
     private String keyHash;
 
-    /** 明文前 8 位，便于后台辨认（不足以还原明文） */
+    /** 明文前 11 位（"sk-ac-" 前缀 + 4 位随机段），便于后台辨认（不足以还原明文） */
     @Column(name = "key_prefix")
     private String keyPrefix;
 

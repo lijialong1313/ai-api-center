@@ -9,12 +9,8 @@ import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestClient;
 
-import javax.crypto.Cipher;
-import javax.crypto.spec.IvParameterSpec;
-import javax.crypto.spec.SecretKeySpec;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 
@@ -29,9 +25,6 @@ import java.util.Map;
  *   <li>服务端用 {@code code} 换 {@code access_token}；</li>
  *   <li>服务端用 {@code access_token} 取用户信息（学工号 / 姓名 / 部门 / 角色）。</li>
  * </ol>
- * <p>
- * 文档第 2 章的「接口登录」（{@link #apiLogin}，DES-CBC 加密口令）本系统不启用，
- * 管理后台登录只走授权码模式。该实现与 {@link #desEncrypt} 保留并带有文档测试向量校验。
  */
 @Service
 public class SsoService {
@@ -58,17 +51,7 @@ public class SsoService {
      * @param allRoles 全部角色名列表
      */
     public record SsoUser(String staffNo, String name, String college,
-                          String roleCode, String roleName, List<String> allRoles) {
-
-        /** 是否为教师（role=0 或 allRole 中含「教师」） */
-        public boolean isTeacher() {
-            if ("0".equals(roleCode)) {
-                return true;
-            }
-            return allRoles != null && allRoles.stream()
-                    .anyMatch(r -> r != null && r.contains("教师"));
-        }
-    }
+                          String roleCode, String roleName, List<String> allRoles) {}
 
     /**
      * 步骤 1：构造跳转到统一身份认证的地址。
@@ -154,81 +137,7 @@ public class SsoService {
     }
 
     /**
-     * 接口登录（服务端直连，文档第 2 章）。
-     * <p>
-     * 本系统不启用。按文档要求，该接口只能由服务器发起，并须回传用户端 ip/ua。
-     *
-     * @param username    学工号
-     * @param rawPassword 明文口令（内部按文档做 DES-CBC 加密）
-     * @param clientIp    用户端 IP
-     * @param userAgent   用户端 UA
-     * @return 用户身份
-     */
-    @SuppressWarnings("unchecked")
-    public SsoUser apiLogin(String username, String rawPassword, String clientIp, String userAgent) {
-        RestClient http = RestClient.builder().baseUrl(props.getBaseUrl()).build();
-        MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
-        form.add("username", username);
-        form.add("password", desEncrypt(rawPassword, props.getClientSecret()));
-        form.add("client_id", props.getClientId());
-        form.add("client_secret", props.getClientSecret());
-        form.add("ip", (clientIp == null || clientIp.isBlank()) ? "127.0.0.1" : clientIp);
-        form.add("ua", (userAgent == null || userAgent.isBlank()) ? "AI-API-CENTER/1.0" : userAgent);
-
-        Map<String, Object> res = http.post()
-                .uri("/api/application/login")
-                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
-                .body(form)
-                .retrieve()
-                .body(Map.class);
-        if (res == null) {
-            throw new SsoException("统一认证无响应");
-        }
-        if (!"true".equalsIgnoreCase(String.valueOf(res.get("success")))) {
-            Object ec = res.get("errorCode");
-            String msg = str(res.get("error"));
-            if (ec != null && "307".equals(String.valueOf(ec))) {
-                Object d = res.get("data");
-                String hint = (d instanceof Map<?, ?> dm) ? str(dm.get("forceButtonMsg")) : null;
-                throw new SsoException(hint == null ? "需要先修改密码" : hint);
-            }
-            throw new SsoException(msg == null ? "统一认证登录失败" : msg);
-        }
-        Object d = res.get("data");
-        if (!(d instanceof Map<?, ?>)) {
-            throw new SsoException("统一认证返回结构异常");
-        }
-        return toUser((Map<String, Object>) d);
-    }
-
-    /**
-     * 文档给出的参考实现：DES/CBC/PKCS5Padding，
-     * 密钥与偏移量都取 client_secret 的前 8 字节（不足补 0x00，超出截断）。
-     *
-     * @param data 待加密数据（用户口令）
-     * @param key  密钥（即 client_secret）
-     * @return Base64 密文
-     */
-    public static String desEncrypt(String data, String key) {
-        try {
-            byte[] keyBytes = (key == null ? "" : key).getBytes(StandardCharsets.UTF_8);
-            byte[] iv = new byte[8];
-            if (keyBytes.length < 8) {
-                System.arraycopy(keyBytes, 0, iv, 0, keyBytes.length);
-            } else {
-                System.arraycopy(keyBytes, 0, iv, 0, 8);
-            }
-            Cipher cipher = Cipher.getInstance("DES/CBC/PKCS5Padding");
-            cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(iv, "DES"), new IvParameterSpec(iv));
-            return Base64.getEncoder().encodeToString(cipher.doFinal(data.getBytes(StandardCharsets.UTF_8)));
-        } catch (Exception e) {
-            throw new SsoException("口令加密失败：" + e.getMessage());
-        }
-    }
-
-    /**
-     * 归一化认证系统回包。接口登录（第 2 章）与授权码取信息（第 8 章）字段名不完全一致，
-     * 这里统一映射到 {@link SsoUser}。
+     * 归一化认证系统回包，映射到 {@link SsoUser}。
      */
     private static SsoUser toUser(Map<String, Object> m) {
         String staffNo = firstNonNull(str(m.get("number")), str(m.get("uid")), str(m.get("account")));

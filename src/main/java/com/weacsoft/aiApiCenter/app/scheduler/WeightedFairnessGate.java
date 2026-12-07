@@ -15,7 +15,7 @@ import java.util.Map;
  *   已服务总数 t、本 Key 已服务 s、权重 w、权重之和 W
  *   理想值 ideal = (t + 1) * w / W
  *   s &lt; ideal  → 放行（尚未达到应得份额）
- *   否则        → 让路
+ *   否则        → 本轮不服务
  * </pre>
  * 理想值取 {@code t+1} 而非 {@code t}：本次服务计入统计。
  * <p>
@@ -54,7 +54,7 @@ public class WeightedFairnessGate {
      *
      * @param keyHash 本次请求的 Key 哈希
      * @param weights 参与公平分配的 Key → 权重（只含可用 Key）
-     * @return 放行 true；该让路 false
+     * @return 放行 true；本轮不服务 false
      */
     public boolean allow(String keyHash, Map<String, Integer> weights) {
         if (keyHash == null || weights == null || weights.isEmpty()) {
@@ -78,7 +78,8 @@ public class WeightedFairnessGate {
         }
 
         int myServed = served.getOrDefault(keyHash, 0);
-        // 理想服务次数：把本次也算进去（t+1），否则每个 Key 都差一步、开头全被拒
+        // 理想服务次数：将本次请求计入统计（t+1）。若以 t 为基准，每个 Key 的
+        // 实际服务数恒差一步，请求集中到达时会被连续拒绝。
         double ideal = (servedTotal + 1.0) * myWeight / totalWeight;
 
         if (myServed < ideal) {

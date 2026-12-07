@@ -224,10 +224,10 @@ public class BackendPoolService {
     }
 
     /**
-     * 探测一个后端：先打 {@code health_path}，404/异常时回退 {@code /v1/models}。
+     * 探测一个后端：先打 {@code health_path}，404 或异常时回退 {@code /v1/models}。
      * <p>
-     * 任一探测返回 2xx 即视为健康——vLLM 在加载模型期间可能对健康接口返回 503，
-     * 那种情况诚实标记为不健康，由调度器跳过它。
+     * 任一探测返回 2xx 即视为健康。vLLM 在加载模型期间可能对健康接口返回 503，
+     * 该情形如实标记为不健康，由调度器跳过该后端。
      */
     public HealthResult probe(BackendPool pool) {
         String base = normalizeBaseUrl(pool.getBaseUrl());

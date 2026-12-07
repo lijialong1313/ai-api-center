@@ -22,7 +22,7 @@ import java.util.Optional;
  * 调度模型为请求驱动：客户端按 {@code 503 + Retry-After} 短轮询，每次重试都重新
  * 走一遍准入判断，服务端不维护常驻调度线程与队列排序。由此：
  * <ul>
- *   <li>不存在「调度器取出请求但客户端已放弃」的僵尸状态；</li>
+ *   <li>不存在「服务端已取出请求但客户端已放弃」的滞留状态；</li>
  *   <li>排队位置由客户端重试行为体现；</li>
  *   <li>决策本身是单次原子操作，四种部署模式行为一致。</li>
  * </ul>
@@ -139,12 +139,9 @@ public class AdmissionScheduler {
             }
 
             // 3) 加权公平：配额制。权重视为服务额度，比较窗口内已服务次数与应得份额
-            //    （weight / totalWeight）；份额未用完则放行，用完后让路。
-            if (weights.isEmpty()) {
-                return Decision.reject(retryAfterSeconds(), "没有可用的 API Key");
-            }
+            //    （weight / totalWeight）；份额未用完则放行，用完后本轮不服务。
             if (!fairness.allow(keyHash, weights)) {
-                return Decision.reject(shortRetryAfter(thisWeight, weights), "本轮轮到其他 Key");
+                return Decision.reject(shortRetryAfter(thisWeight, weights), "本轮由其他 Key 服务");
             }
 
             // 4) 选后端：优先选在途数最少的（天然负载均衡），容量均为 1 时等价于轮转
@@ -155,7 +152,7 @@ public class AdmissionScheduler {
                 return Decision.reject(retryAfterSeconds(), "槽位竞争失败，稍后重试");
             }
 
-            // 5) 落闸：同时占会话名额与槽位
+            // 5) 准入确认：同时占会话名额与槽位
             if (!state.tryAcquire(requestId, sessionId, sessionLimit, chosen.getBackendId())) {
                 // 并发下刚检查完就被其他线程抢占。必须回滚上一步 fairness.allow() 的记账，
                 // 否则该 Key 消耗了额度却没有获得服务，长期比例低于其权重。
@@ -168,11 +165,11 @@ public class AdmissionScheduler {
     }
 
     /**
-     * 匿名（无 {@code x-session-id}）请求的准入判定：不占会话，只做槽位判定的「快进快出」。
+     * 匿名（无 {@code x-session-id}）请求的准入判定：不占会话，仅做槽位判定，放行后立即进入转发。
      * <p>
      * 与 {@link #decide} 共享「Key 停用」与「后端槽位」两个前置判定，
      * 但<b>不做会话串行，也不做权重配额</b>——匿名请求没有会话身份可串行，
-     * 配额语义（「本轮轮到哪个 Key」）同样无从谈起。行为上与普通 OpenAI 网关一致：
+     * 配额语义（「本轮由哪个 Key 服务」）同样无从谈起。行为上与普通 OpenAI 网关一致：
      * <ul>
      *   <li>有空槽 → 立即放行（槽位在转发期间占用，结束时释放，容量仍受保护）；</li>
      *   <li>槽位已满 / 等级不足 → 终态拒绝（调用方映射为 429，<b>不进排队、不返回 Retry-After</b>）；</li>
@@ -299,7 +296,7 @@ public class AdmissionScheduler {
     /**
      * Retry-After 启发式估算（文档 §4.5）。
      * <p>
-     * 按在途请求数给一个保守切片，并夹在上下限之间。
+     * 按在途请求数给出保守估算值，并夹在上下限之间。
      *
      * @return 建议重试秒数
      */
@@ -310,7 +307,7 @@ public class AdmissionScheduler {
     }
 
     /**
-     * 本轮轮到别的 Key 时给一个更短的重试间隔。
+     * 本轮由其他 Key 服务时给一个更短的重试间隔。
      * <p>
      * 权重越高，被选中的频率越高，等待应越短：
      * {@code retryAfter = base * totalWeight / weight}，夹在

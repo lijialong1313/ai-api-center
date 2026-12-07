@@ -5,7 +5,6 @@ import com.weacsoft.aiApiCenter.app.model.ApiKey;
 import com.weacsoft.aiApiCenter.app.model.BackendPool;
 import com.weacsoft.aiApiCenter.app.service.ApiKeyService;
 import com.weacsoft.aiApiCenter.app.service.BackendPoolService;
-import com.weacsoft.aiApiCenter.app.service.SsoService;
 import com.weacsoft.jaravel.vendor.auth.facade.Auth;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -225,15 +224,6 @@ class AdminBaseIntegrationTest {
 
         backendPoolService.delete(pool.getId());
         assertThat(backendPoolService.get(pool.getId())).isNull();
-    }
-
-    @Test
-    @DisplayName("统一身份认证接口登录的口令加密与文档示例一致")
-    void desEncryptMatchesDocumentSample() {
-        // 文档 v1.0.4 给出的测试向量：data=test, key=1234 → hR9QuTk9tq8=
-        assertThat(SsoService.desEncrypt("test", "1234")).isEqualTo("hR9QuTk9tq8=");
-        // data=test, key=hR9QuTk9tq8= → Y6D9J+UlQkM=
-        assertThat(SsoService.desEncrypt("test", "hR9QuTk9tq8=")).isEqualTo("Y6D9J+UlQkM=");
     }
 
     @Test

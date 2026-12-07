@@ -195,13 +195,13 @@ public class OpenAiGatewayController {
                     }
                 }
             } finally {
-                // 释放点：终结标记转发完 / EOF / 写失败（客户端断开）三种路径都到这里。
-                // 不能提前到「收到响应头」——那时 vLLM 还在生成，单并发会被击穿。
+                // 释放点：终结标记转发完毕 / EOF / 写失败（客户端断开）三种路径都会到这里。
+                // 不能提前到「收到响应头」——那时 vLLM 仍在生成，提前释放会使并发上限失效。
                 scheduler.release(requestId);
             }
         });
 
-        // SSE 额外关闭代理缓冲：nginx 默认会缓冲响应流，攒满后一次性发送
+        // SSE 额外关闭代理缓冲：nginx 默认缓冲响应流，缓存满后才一次性发送
         if (sse && response instanceof ResponseBuilder.StreamResponse streamResponse) {
             streamResponse.header("Cache-Control", "no-cache");
             streamResponse.header("X-Accel-Buffering", "no");
@@ -284,7 +284,7 @@ public class OpenAiGatewayController {
                 .contentType("application/json;charset=utf-8")
                 .header("X-Queue-Reason", code);
         raw.body("{\"error\":{\"message\":\"所有后端繁忙，请稍后重试\",\"type\":\"rate_limited\","
-                + "\"code\":\"backend_full\"}}");
+                + "\"code\":\"" + code + "\"}}");
         return raw;
     }
 
@@ -318,10 +318,13 @@ public class OpenAiGatewayController {
         if (reason.contains("会话")) {
             return "session_busy";
         }
+        if (reason.contains("等级")) {
+            return "level_blocked";
+        }
         if (reason.contains("后端已满")) {
             return "backend_full";
         }
-        if (reason.contains("其他 Key")) {
+        if (reason.contains("由其他")) {
             return "weight_round_wait";
         }
         if (reason.contains("竞争")) {

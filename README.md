@@ -130,7 +130,7 @@ Cookie 与 Bearer 的适配需要同时写入两个请求对象：框架的守�
 | 0 | Key 已停用或权重为 0 | 终态，返回 403，不附带 `Retry-After` |
 | 1 | 该会话在途数已达该 Key 的会话并发上限（默认 1，即串行） | 可重试 |
 | 2 | 无空闲且等级允许的后端 | 可重试；等级不足时给出准确原因 |
-| 3 | 本轮未轮到该 Key（权重配额） | 可重试，给出更短的重试间隔 |
+| 3 | 本轮由其他 Key 服务（权重配额） | 可重试，给出更短的重试间隔 |
 | 4 | 占用会话名额与槽位 | 竞争失败则归还已记账的份额并重试 |
 
 第 0 项必须排在可重试判断之前：已停用的 Key 若返回 503，客户端会持续重试且始终无法成功。
@@ -140,7 +140,7 @@ DSH 等客户端在同一会话内会并发发起多个请求（主请求与后�
 默认串行下后发者会收到 503 排队；把上限调高到 2 或 3 后这些请求可以并行。
 
 权重配额把权重理解为长期服务比例：设已服务总数为 `t`、本 Key 已服务 `s`、本 Key 权重 `w`、权重之和 `W`，
-则 `ideal = (t + 1) * w / W`；`s < ideal` 时放行，否则让路。统计窗口为 60 秒。
+则 `ideal = (t + 1) * w / W`；`s < ideal` 时放行，否则本轮不服务。统计窗口为 60 秒。
 
 后端选择在等级允许且有空闲槽位的后端中选取在途请求数最少的一个。
 
@@ -157,8 +157,8 @@ DSH 等客户端在同一会话内会并发发起多个请求（主请求与后�
 | Key 已停用或权重为 0 | 终态，返回 403 |
 | 无空闲且等级允许的后端 / 槽位竞争失败 | 返回 429，附带 `X-Queue-Reason`，**不附带 `Retry-After`** |
 
-即「机器没空就直接 429」，客户端自行决定退避节奏；这与普通 OpenAI 网关
-在过载时的行为一致，只是本服务额外给出了诊断用的 `X-Queue-Reason`。
+即「后端无空闲槽位即返回 429」，客户端自行决定退避节奏；这与普通 OpenAI 网关
+在过载时的行为一致，本服务额外给出诊断用的 `X-Queue-Reason`。
 
 ### 忙时 / 拒绝响应
 
@@ -180,7 +180,7 @@ Content-Type: application/json;charset=utf-8
 {"error":{"message":"所有后端繁忙，请稍后重试","type":"rate_limited","code":"backend_full"}}
 ```
 
-`Retry-After`（仅 503）的估算：常规情况按在途请求数给出保守切片（`2 + 在途数`），
+`Retry-After`（仅 503）的估算：常规情况按在途请求数给出保守估算值（`2 + 在途数`），
 本轮未轮到该 Key 时按 `ceil(2 * 权重和 / 本 Key 权重)` 给出更短的间隔，两者均夹在 1 秒至 120 秒之间。
 
 `X-Queue-Reason` 只使用 ASCII 标识。HTTP 头只能承载 ISO-8859-1 字符，
@@ -239,7 +239,7 @@ Content-Type: application/json;charset=utf-8
 ├── src/main/resources/
 │   ├── application.yml
 │   └── templates/admin/         layout / dashboard / api-keys / backends / users / login / forbidden
-├── src/test/                    10 个测试类
+├── src/test/                    9 个测试类
 ├── tools/                       fake-vllm.py / queue-probe.py / seed-e2e.py
 └── docs/design.md               设计文档
 ```

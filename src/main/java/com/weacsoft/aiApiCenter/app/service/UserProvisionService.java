@@ -3,7 +3,6 @@ package com.weacsoft.aiApiCenter.app.service;
 import com.weacsoft.aiApiCenter.app.model.AdminUser;
 import com.weacsoft.jaravel.vendor.database.TimestampFill;
 import com.weacsoft.aiApiCenter.config.SsoProperties;
-import com.weacsoft.jaravel.vendor.core.SpringContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -86,23 +85,5 @@ public class UserProvisionService {
             }
         }
         return false;
-    }
-
-    /** 按主键取本地账号（JWT 守卫的 provider 会走这条路，这里供页面直接使用） */
-    public AdminUser findById(Object id) {
-        if (id == null) {
-            return null;
-        }
-        return AdminUser.self().find(id).toObject();
-    }
-
-    /** 判断当前会话/令牌对应的账号是否仍有管理员权限 */
-    public boolean isAdmin(AdminUser user) {
-        return user != null && user.isAdmin();
-    }
-
-    /** Spring 容器中取本服务（供模板/静态上下文使用） */
-    public static UserProvisionService instance() {
-        return SpringContext.bean(UserProvisionService.class);
     }
 }

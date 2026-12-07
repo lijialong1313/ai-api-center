@@ -138,7 +138,7 @@ public class ApiKeyService {
             return null;
         }
         if (label != null) {
-            // 允许把名称清成空串（用户主动清空），此时存 null 更干净
+            // 允许把名称清空（用户主动清除），空串归一为 null
             key.setLabel(label.isBlank() ? null : label.trim());
         }
         if (weight != null) {

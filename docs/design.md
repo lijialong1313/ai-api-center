@@ -118,7 +118,7 @@ vLLM 后端（容量通常为 1）
 |---|---|---|
 | 准入判定 | 判断本次请求现在能否进入后端，进入哪一个 | `AdmissionScheduler` |
 | 会话与槽位状态 | 维护在途会话、各后端 in-flight 计数与容量 | `AdmissionState` |
-| 按权重分配份额 | 决定本轮是否轮到该 Key | `WeightedFairnessGate` |
+| 按权重分配份额 | 决定本轮是否由该 Key 服务 | `WeightedFairnessGate` |
 | 权重与并发上限配置缓存 | 缓存可用 Key 的权重与会话并发上限，后台改动后立即失效 | `SchedulerConfigCache` |
 | 临界区互斥 | 保证「检查 → 放行」不被并发交错 | `AdmissionScheduler` 内的 `decisionLock` |
 | 释放 | 转发结束后清除会话与槽位占用 | `AdmissionScheduler#release` |
@@ -147,7 +147,7 @@ vLLM 后端（容量通常为 1）
 | 0 | Key 已停用或权重为 0 | 终态，`retryAfter = 0`，返回 403 |
 | 1 | 该会话在途数已达该 Key 的会话并发上限（默认 1） | 可重试，`Retry-After` 按在途数估算 |
 | 2 | 无空闲且等级允许的后端 | 可重试；等级不足时给出准确原因 |
-| 3 | 本轮未轮到该 Key（公平配额） | 可重试，给出更短的重试间隔 |
+| 3 | 本轮由其他 Key 服务（公平配额） | 可重试，给出更短的重试间隔 |
 | 4 | 占会话名额与槽位 | 竞争失败则归还公平额度并重试 |
 
 第 0 项必须排在可重试判断之前：已停用的 Key 若返回 503，客户端会按提示持续重试且始终无法成功。
@@ -195,10 +195,11 @@ DSH 等客户端在同一会话内会并发发起多个请求（主请求与后�
 
 ideal = (t + 1) * w / W
 s < ideal  → 放行（尚未达到应得份额）
-否则        → 让路
+否则        → 本轮不服务
 ```
 
-- 理想值取 `t + 1`，把本次服务计入统计，否则每个 Key 都差一步、开头全部被拒。
+- 理想值取 `t + 1`，把本次服务计入统计。若以 `t` 为基准，每个 Key 的实际服务数恒差一步，
+  请求集中到达时会被连续拒绝。
 - 只要权重大于 0 的 Key 持续发请求，`t` 的增长会使 `ideal` 追上并超过 `s`，
   因此不存在长期得不到服务的情况。
 - 统计窗口为 60 秒。窗口到期后计数清零，使权重调整后的新比例不被旧数据长期延续，
@@ -224,8 +225,8 @@ Content-Type: application/json;charset=utf-8
 {"error":{"message":"所有后端繁忙，请稍后重试","type":"rate_limited","code":"backend_full"}}
 ```
 
-- `Retry-After` 仅出现在 503（会话路径）：常规情况按在途请求数给出保守切片
-  （`2 + 在途数`），本轮未轮到该 Key 时按 `ceil(2 * 权重和 / 本 Key 权重)` 给出更短的间隔；
+- `Retry-After` 仅出现在 503（会话路径）：常规情况按在途请求数给出保守估算值
+  （`2 + 在途数`），本轮由其他 Key 服务时按 `ceil(2 * 权重和 / 本 Key 权重)` 给出更短的间隔；
   两者均夹在 1 秒至 120 秒之间。429（匿名路径）不带 `Retry-After`，退避节奏由客户端自定。
 - `X-Queue-Reason` 只使用 ASCII 标识。HTTP 头只能承载 ISO-8859-1 字符，
   中文原因会让容器抛出编码异常，导致 503 变为 500，客户端不再按 `Retry-After` 重试。
@@ -618,7 +619,7 @@ Redis 连接本身支持 standalone / sentinel / cluster，通过 `jaravel.redis
 - **队列表迁移**：vendor 的 `queue-database` 模块把 `jobs` / `failed_jobs` 的建表迁移以
   源码资源形式存放，`CLASSPATH` 扫描器不会执行它；应用自带一份同结构的迁移
   （`Migration_2026_11_24_000001_CreateQueueTables`）在启动迁移阶段建表，
-  使 `database` 驱动在开发与打包两种运行形态下开箱可用。
+  使 `database` 驱动在开发与打包两种运行形态下均可直接使用。
 - **database 驱动装配消歧**：vendor 自动装配同时注册驱动与实现
   `QueueDriver` 接口的门面（`QueueDriverHolder`），其自带的分发器与工作线程
   按 `QueueDriver` 类型注入会产生二义性，database 模式无法启动；

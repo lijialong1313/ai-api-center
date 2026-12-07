@@ -1,5 +1,6 @@
 package com.weacsoft.aiApiCenter.app.http.middleware;
 
+import com.weacsoft.aiApiCenter.app.http.controller.LoginController;
 import com.weacsoft.jaravel.vendor.auth.AuthContext;
 import com.weacsoft.jaravel.vendor.auth.facade.Auth;
 import com.weacsoft.jaravel.vendor.http.controller.request.Request;
@@ -22,8 +23,8 @@ import com.weacsoft.jaravel.vendor.http.middleware.Middleware;
  */
 public class AdminAuthenticate implements Middleware {
 
-    /** 与 {@code LoginController.TOKEN_COOKIE} 保持一致 */
-    public static final String TOKEN_COOKIE = "ac_admin_token";
+    /** 令牌 Cookie 名，与登录侧 {@code LoginController.TOKEN_COOKIE} 保持同一来源 */
+    public static final String TOKEN_COOKIE = LoginController.TOKEN_COOKIE;
 
     @Override
     public Response handle(Request request, NextFunction next, String... params) {
