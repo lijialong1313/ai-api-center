@@ -44,6 +44,12 @@ public class AdmissionState {
     /** requestId → 占用信息（幂等释放用：同一请求只能释放一次） */
     private final Map<String, Occupancy> occupancies = new ConcurrentHashMap<>();
 
+    /** requestId → 该请求的估算 token 规模（排队时长估算与延迟模型更新用） */
+    private final Map<String, Integer> estimatedTokens = new ConcurrentHashMap<>();
+
+    /** requestId → 准入时给出的预测服务时长（毫秒，实测自校正的对照基准） */
+    private final Map<String, Long> predictedMillis = new ConcurrentHashMap<>();
+
     /**
      * 尝试为一次请求同时取得「会话名额」与「后端槽位」。
      * <p>
@@ -58,6 +64,19 @@ public class AdmissionState {
      * @return 成功返回 true；会话名额用尽或后端槽位已满返回 false
      */
     public boolean tryAcquire(String requestId, String sessionId, int sessionLimit, String backendId) {
+        return tryAcquire(requestId, sessionId, sessionLimit, backendId, 0);
+    }
+
+    /**
+     * 尝试为一次请求同时取得「会话名额」与「后端槽位」（带估算规模）。
+     * <p>
+     * 预测服务时长由 {@link BackendLatencyModel} 在准入前计算并经
+     * {@link #recordPrediction} 登记，不在本方法内计算（本类不依赖延迟模型）。
+     *
+     * @param estTokens 该请求的估算 token 规模（排队时长估算用；0 表示未知）
+     */
+    public boolean tryAcquire(String requestId, String sessionId, int sessionLimit,
+                              String backendId, int estTokens) {
         if (requestId == null || backendId == null) {
             return false;
         }
@@ -104,7 +123,22 @@ public class AdmissionState {
         }
 
         occupancies.put(requestId, new Occupancy(sessionId, backendId));
+        if (estTokens > 0) {
+            estimatedTokens.put(requestId, estTokens);
+        }
         return true;
+    }
+
+    /**
+     * 登记某请求的预测服务时长（准入后、转发前调用；仅对已登记估算规模的请求生效）。
+     *
+     * @param requestId   请求 id
+     * @param predictedMs 预测服务时长（毫秒）
+     */
+    public void recordPrediction(String requestId, long predictedMs) {
+        if (requestId != null && predictedMs > 0 && estimatedTokens.containsKey(requestId)) {
+            predictedMillis.put(requestId, predictedMs);
+        }
     }
 
     /**
@@ -120,6 +154,8 @@ public class AdmissionState {
         if (occupancy == null) {
             return;
         }
+        estimatedTokens.remove(requestId);
+        predictedMillis.remove(requestId);
         releaseSession(occupancy.sessionId());
         backendInflight.computeIfPresent(occupancy.backendId(), (key, current) -> {
             int next = current - 1;
@@ -169,6 +205,58 @@ public class AdmissionState {
         return capacity == null ? 0 : capacity;
     }
 
+    /** 该请求的估算 token 规模（未知返回 0） */
+    public int estimatedTokensOf(String requestId) {
+        Integer est = estimatedTokens.get(requestId);
+        return est == null ? 0 : est;
+    }
+
+    /** 某请求的准入登记信息（释放前读取，供延迟模型自校正；未登记返回 null） */
+    public record OccupancyInfo(String backendId, int estTokens, long predictedMillis) {
+    }
+
+    /**
+     * 某请求的准入登记信息（释放前读取，供延迟模型自校正；未登记返回 null）。
+     */
+    public OccupancyInfo occupancyOf(String requestId) {
+        Occupancy occupancy = occupancies.get(requestId);
+        if (occupancy == null) {
+            return null;
+        }
+        Integer est = estimatedTokens.get(requestId);
+        Long predicted = predictedMillis.get(requestId);
+        return new OccupancyInfo(occupancy.backendId(),
+                est == null ? 0 : est,
+                predicted == null ? 0L : predicted);
+    }
+
+    /** 某会话在途请求所在的后端（无在途返回 null） */
+    public String backendOfSession(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) {
+            return null;
+        }
+        for (Occupancy occupancy : occupancies.values()) {
+            if (sessionId.equals(occupancy.sessionId())) {
+                return occupancy.backendId();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 某后端当前在途请求的估算 token 规模列表（排队时长估算用；未登记规模的记 0）。
+     */
+    public java.util.List<Integer> estimatedTokensInflight(String backendId) {
+        java.util.List<Integer> result = new java.util.ArrayList<>();
+        for (Map.Entry<String, Occupancy> entry : occupancies.entrySet()) {
+            if (backendId != null && backendId.equals(entry.getValue().backendId())) {
+                Integer est = estimatedTokens.get(entry.getKey());
+                result.add(est == null ? 0 : est);
+            }
+        }
+        return result;
+    }
+
     /** 后端当前在途数 */
     public int inflightOf(String backendId) {
         Integer used = backendInflight.get(backendId);
@@ -215,6 +303,8 @@ public class AdmissionState {
         backendInflight.clear();
         backendCapacity.clear();
         occupancies.clear();
+        estimatedTokens.clear();
+        predictedMillis.clear();
     }
 
     /** 一次请求的占用信息 */

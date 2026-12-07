@@ -94,6 +94,9 @@ jaravel:
 
 # ---------- 业务配置 ----------
 app:
+  # 忙时 Retry-After 上限（秒）：排队时长按上下文规模估算，上限可配置（默认 600）
+  retry-after:
+    max-seconds: ${RETRY_AFTER_MAX_SECONDS:600}
   # 管理后台访问控制
   admin:
     # true：完整认证与授权；false：跳过登录，仅限本机联调，启动时输出安全告警

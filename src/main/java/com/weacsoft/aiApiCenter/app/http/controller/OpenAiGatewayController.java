@@ -3,6 +3,7 @@ package com.weacsoft.aiApiCenter.app.http.controller;
 import com.weacsoft.aiApiCenter.app.model.ApiKey;
 import com.weacsoft.aiApiCenter.app.model.BackendPool;
 import com.weacsoft.aiApiCenter.app.scheduler.AdmissionScheduler;
+import com.weacsoft.aiApiCenter.app.scheduler.RequestEstimator;
 import com.weacsoft.aiApiCenter.app.service.ApiKeyService;
 import com.weacsoft.jaravel.vendor.http.controller.request.Request;
 import com.weacsoft.jaravel.vendor.http.controller.response.Response;
@@ -94,12 +95,16 @@ public class OpenAiGatewayController {
         }
         final boolean anonymous = sessionId == null;
 
-        // ---------- 3. 准入 ----------
+        // ---------- 3. 请求规模估算（先于准入：拒绝时的 Retry-After 依赖它） ----------
+        byte[] body = readBody(request);
+        int estTokens = RequestEstimator.estimateTokens(body);
+
+        // ---------- 4. 准入 ----------
         String requestId = UUID.randomUUID().toString();
-        // 带上 Key 等级：分级调度据此过滤后端
+        // 带上 Key 等级：分级调度据此过滤后端；带上估算规模：排队时长估算据此计算
         AdmissionScheduler.Decision decision = anonymous
-                ? scheduler.decideAnonymous(requestId, apiKey.getKeyHash(), apiKey.getLevel())
-                : scheduler.decide(requestId, sessionId, apiKey.getKeyHash(), apiKey.getLevel());
+                ? scheduler.decideAnonymous(requestId, apiKey.getKeyHash(), apiKey.getLevel(), estTokens)
+                : scheduler.decide(requestId, sessionId, apiKey.getKeyHash(), apiKey.getLevel(), estTokens);
         if (!decision.admitted()) {
             return anonymous ? rejected(decision) : busy(decision);
         }
@@ -111,13 +116,12 @@ public class OpenAiGatewayController {
             log.debug("[gateway] 更新 Key 使用时间失败（忽略）: {}", e.getMessage());
         }
 
-        // ---------- 4/5. 转发 + 流式透传 ----------
+        // ---------- 5/6. 转发 + 流式透传 ----------
         String path = request.path();
         String query = request.getRequest() == null ? null : request.getRequest().getQueryString();
         String targetUrl = trimTrailingSlash(backend.getBaseUrl()) + path
                 + (query == null || query.isBlank() ? "" : "?" + query);
 
-        byte[] body = readBody(request);
         HttpRequest upstreamRequest;
         try {
             HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
@@ -149,6 +153,10 @@ public class OpenAiGatewayController {
                     backend.getBackendId(), targetUrl, e.getMessage());
             return ResponseBuilder.error(502, "构造转发请求失败");
         }
+
+        // 实测服务时长起点：从向上游发出请求开始计时，到响应体读取结束。
+        // 失败路径（构造请求失败、转发异常）不计时，释放时传 0，避免污染延迟模型。
+        final long startedAt = System.nanoTime();
 
         HttpResponse<InputStream> upstreamResponse;
         try {
@@ -197,7 +205,10 @@ public class OpenAiGatewayController {
             } finally {
                 // 释放点：终结标记转发完毕 / EOF / 写失败（客户端断开）三种路径都会到这里。
                 // 不能提前到「收到响应头」——那时 vLLM 仍在生成，提前释放会使并发上限失效。
-                scheduler.release(requestId);
+                // 实测时长一并上报（驱动延迟模型自校正）：读流异常路径 elapsed 依然有效，
+                // 但写失败时该值可能失真，仅用于估算排队，不影响正确性。
+                long elapsedMillis = Math.max(0L, (System.nanoTime() - startedAt) / 1_000_000L);
+                scheduler.release(requestId, elapsedMillis);
             }
         });
 

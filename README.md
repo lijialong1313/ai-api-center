@@ -180,8 +180,26 @@ Content-Type: application/json;charset=utf-8
 {"error":{"message":"所有后端繁忙，请稍后重试","type":"rate_limited","code":"backend_full"}}
 ```
 
-`Retry-After`（仅 503）的估算：常规情况按在途请求数给出保守估算值（`2 + 在途数`），
-本轮未轮到该 Key 时按 `ceil(2 * 权重和 / 本 Key 权重)` 给出更短的间隔，两者均夹在 1 秒至 120 秒之间。
+`Retry-After`（仅 503）的估算：按上下文规模估算排队时长——服务端对每个候选后端，
+取其全部在途请求的预测服务时长之和（按后端容量折算）并叠加本次请求自身的预测服务时长，
+换算为秒并附加 2 秒向上取整余量。预测服务时长来自服务时长模型（见下），
+无实测样本时按默认值估算，无法估算规模的请求退回按在途总数的启发式（`2 + 在途数`）。
+本轮未轮到该 Key 时按 `ceil(2 * 权重和 / 本 Key 权重)` 给出更短的间隔。
+结果夹在 1 秒与上限之间，上限由 `app.retry-after.max-seconds` 配置（默认 600 秒）。
+
+### 排队时长估算与实测自校正
+
+重试间隔不是固定值，而是随实测数据自动修正的估算值，由三个组件协作：
+
+| 组件 | 职责 |
+|---|---|
+| `RequestEstimator` | 把请求体折算为估算 token 数：中文按约 3 字节/字符、其余字符按约 4 字符/token 启发式计算，并计入 `max_tokens` 作为生成长度上界 |
+| `BackendLatencyModel` | 按上下文规模分桶（<2k / 2k–8k / 8k–32k / 32k–128k / ≥128k）维护各桶实测时长的指数滑动平均；每次请求完成时用实测时长更新，并维护校正因子 `k = EMA(实测/预测)`（夹在 [0.5, 2]） |
+| `AdmissionScheduler` | 拒绝时按模型估算排队秒数；准入时登记预测时长，释放时上报实测时长驱动模型自校正 |
+
+效果：上下文小的请求实测快、上下文大的请求实测慢，会自然沉淀为不同桶的不同均值，
+排队估算随之区分；系统性低估时校正因子自动上升、重试间隔相应变长，无需人工调参。
+模型状态保存在进程内存中，与准入状态一致适用于单实例部署；进程重启后从默认值重新学习。
 
 `X-Queue-Reason` 只使用 ASCII 标识。HTTP 头只能承载 ISO-8859-1 字符，
 中文内容会导致 503 变为 500，客户端不再按 `Retry-After` 重试。
@@ -230,7 +248,7 @@ Content-Type: application/json;charset=utf-8
 │   │   ├── http/controller/    LoginController / AdminController / OpenAiGatewayController / CurrentAdmin
 │   │   ├── http/middleware/     AdminAuthenticate / RequireAdmin / TrimStrings / ConvertEmptyStringsToNull
 │   │   ├── model/               AdminUser / ApiKey / BackendPool
-│   │   ├── scheduler/           AdmissionScheduler / AdmissionState / WeightedFairnessGate
+│   │   ├── scheduler/           AdmissionScheduler / AdmissionState / WeightedFairnessGate / RequestEstimator / BackendLatencyModel
 │   │   └── service/             SsoService / UserProvisionService / AdminUserService
 │   │                            ApiKeyService / BackendPoolService / SchedulerConfigCache
 │   ├── config/                  AdminAccessProperties / SsoProperties / AuthConfig / DatabaseConfig

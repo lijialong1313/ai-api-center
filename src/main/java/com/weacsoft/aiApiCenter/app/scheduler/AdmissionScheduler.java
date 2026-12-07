@@ -36,8 +36,19 @@ public class AdmissionScheduler {
     /** Retry-After 下限（秒）：太小的值会让客户端高频空转 */
     private static final int MIN_RETRY_AFTER_SECONDS = 1;
 
-    /** Retry-After 上限（秒）：文档 §4.5 要求封顶 120 秒 */
-    private static final int MAX_RETRY_AFTER_SECONDS = 120;
+    /**
+     * Retry-After 上限（秒）。
+     * <p>
+     * 排队时长按上下文规模估算，长上下文请求的服务时长可能远超一次短请求，
+     * 因此上限从固定 120 秒放宽为可配置（默认 600 秒，经 {@code app.retry-after.max-seconds} 覆盖）。
+     */
+    private final int maxRetryAfterSeconds;
+
+    /** 估算服务时长时追加的安全余量（比例）：覆盖生成侧不可预知的输出长度 */
+    private static final double SAFETY_MARGIN = 0.1;
+
+    /** 估算时长换算为秒时的向上取整偏移：估算偏短会让客户端过早重试造成空转 */
+    private static final int ROUND_UP_BUFFER_SECONDS = 2;
 
     /** 终态拒绝原因（Key 停用或权重为 0）：调用方据此区分 403 与 429/503，不引导客户端重试 */
     public static final String REASON_KEY_DISABLED = "该 API Key 已停用或权重为 0";
@@ -45,6 +56,9 @@ public class AdmissionScheduler {
     private final AdmissionState state;
     private final SchedulerConfigCache configCache;
     private final BackendPoolService backendPoolService;
+
+    /** 后端服务时长模型：排队时长估算与实测自校正（可为 null：测试直接构造旧签名时禁用估算） */
+    private final BackendLatencyModel latencyModel;
 
     /** 按权重分配服务额度的公平闸门（单线程访问，见本类的串行说明） */
     private final WeightedFairnessGate fairness;
@@ -58,14 +72,28 @@ public class AdmissionScheduler {
     /** 容量同步间隔：后台可能改容量，定期回源 */
     private static final long CAPACITY_SYNC_INTERVAL_MS = 5_000L;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public AdmissionScheduler(AdmissionState state,
                               SchedulerConfigCache configCache,
                               BackendPoolService backendPoolService,
-                              WeightedFairnessGate fairness) {
+                              WeightedFairnessGate fairness,
+                              BackendLatencyModel latencyModel,
+                              @org.springframework.beans.factory.annotation.Value(
+                                      "${app.retry-after.max-seconds:600}") int maxRetryAfterSeconds) {
         this.state = state;
         this.configCache = configCache;
         this.backendPoolService = backendPoolService;
         this.fairness = fairness;
+        this.latencyModel = latencyModel;
+        this.maxRetryAfterSeconds = Math.max(MIN_RETRY_AFTER_SECONDS, maxRetryAfterSeconds);
+    }
+
+    /** 兼容测试的旧构造：无时长模型（估算退回启发式）、上限沿用 120 秒 */
+    public AdmissionScheduler(AdmissionState state,
+                              SchedulerConfigCache configCache,
+                              BackendPoolService backendPoolService,
+                              WeightedFairnessGate fairness) {
+        this(state, configCache, backendPoolService, fairness, null, 120);
     }
 
     /**
@@ -101,6 +129,21 @@ public class AdmissionScheduler {
      * @return 决策结果
      */
     public Decision decide(String requestId, String sessionId, String keyHash, int keyLevel) {
+        return decide(requestId, sessionId, keyHash, keyLevel, 0);
+    }
+
+    /**
+     * 准入决策（带 Key 等级与请求估算规模）。
+     *
+     * @param requestId 请求唯一 id
+     * @param sessionId 会话 id（空值不再由此方法承载：无会话请求走 {@link #decideAnonymous}）
+     * @param keyHash   Key 哈希
+     * @param keyLevel  Key 等级（数值越大等级越高）
+     * @param estTokens 本次请求的估算 token 规模（{@link RequestEstimator}；0 表示未知，
+     *                  拒绝时的排队时长退化为启发式估算）
+     * @return 决策结果
+     */
+    public Decision decide(String requestId, String sessionId, String keyHash, int keyLevel, int estTokens) {
         if (sessionId == null || sessionId.isBlank()) {
             return Decision.reject(0, "缺少 x-session-id");
         }
@@ -125,17 +168,17 @@ public class AdmissionScheduler {
 
             // 1) 会话在途数已达上限 → 必须等（同会话最多 sessionLimit 个并行，不与其他会话交错）
             if (state.isSessionAtLimit(sessionId, sessionLimit)) {
-                return Decision.reject(retryAfterSeconds(), "同一会话已有在途请求");
+                return Decision.reject(retryAfterSecondsFor(sessionId, estTokens), "同一会话已有在途请求");
             }
 
             // 2) 后端槽位（与匿名路径共用 pickBackendSlot）
             SlotPick pick = pickBackendSlot(keyLevel);
             if (pick.full()) {
                 if (pick.levelBlocked() > 0) {
-                    return Decision.reject(retryAfterSeconds(),
+                    return Decision.reject(retryAfterSecondsFor(null, estTokens),
                             "该 Key 等级不足以使用当前空闲后端");
                 }
-                return Decision.reject(retryAfterSeconds(), "所有 GPU 后端已满");
+                return Decision.reject(retryAfterSecondsFor(null, estTokens), "所有 GPU 后端已满");
             }
 
             // 3) 加权公平：配额制。权重视为服务额度，比较窗口内已服务次数与应得份额
@@ -149,17 +192,22 @@ public class AdmissionScheduler {
             if (chosen == null) {
                 // 极端竞态：检查后、选择前全部槽位被占。回滚公平记账后重试。
                 fairness.rollback(keyHash);
-                return Decision.reject(retryAfterSeconds(), "槽位竞争失败，稍后重试");
+                return Decision.reject(retryAfterSecondsFor(null, estTokens), "槽位竞争失败，稍后重试");
             }
 
-            // 5) 准入确认：同时占会话名额与槽位
-            if (!state.tryAcquire(requestId, sessionId, sessionLimit, chosen.getBackendId())) {
+            // 5) 准入确认：同时占会话名额与槽位（估算规模随请求登记，供实测自校正）
+            if (!state.tryAcquire(requestId, sessionId, sessionLimit, chosen.getBackendId(), estTokens)) {
                 // 并发下刚检查完就被其他线程抢占。必须回滚上一步 fairness.allow() 的记账，
                 // 否则该 Key 消耗了额度却没有获得服务，长期比例低于其权重。
                 fairness.rollback(keyHash);
-                return Decision.reject(retryAfterSeconds(), "槽位竞争失败，稍后重试");
+                return Decision.reject(retryAfterSecondsFor(sessionId, estTokens), "槽位竞争失败，稍后重试");
             }
 
+            // 6) 登记本次请求的预测服务时长（释放时与实测对照，驱动延迟模型自校正）
+            if (estTokens > 0 && latencyModel != null) {
+                long predicted = latencyModel.estimateServiceMillis(chosen.getBackendId(), estTokens);
+                state.recordPrediction(requestId, predicted);
+            }
             return Decision.admit(chosen, requestId);
         }
     }
@@ -182,6 +230,16 @@ public class AdmissionScheduler {
      * @return 决策结果；拒绝时 {@code retryAfter} 恒为 0
      */
     public Decision decideAnonymous(String requestId, String keyHash, int keyLevel) {
+        return decideAnonymous(requestId, keyHash, keyLevel, 0);
+    }
+
+    /**
+     * 匿名请求准入（带估算规模）。语义与 {@link #decideAnonymous} 一致；
+     * 匿名路径为终态拒绝，估算规模仅登记供实测自校正使用。
+     *
+     * @param estTokens 本次请求的估算 token 规模（0 表示未知）
+     */
+    public Decision decideAnonymous(String requestId, String keyHash, int keyLevel, int estTokens) {
         if (keyHash == null || keyHash.isBlank()) {
             return Decision.reject(0, "缺少 API Key");
         }
@@ -209,7 +267,7 @@ public class AdmissionScheduler {
             }
 
             // sessionId 传 null：只占后端槽位，不登记会话（tryAcquire 对 null 会话跳过会话名额）。
-            if (!state.tryAcquire(requestId, null, 0, chosen.getBackendId())) {
+            if (!state.tryAcquire(requestId, null, 0, chosen.getBackendId(), estTokens)) {
                 return Decision.reject(0, "槽位竞争失败");
             }
             return Decision.admit(chosen, requestId);
@@ -267,7 +325,25 @@ public class AdmissionScheduler {
      * @param requestId 请求 id
      */
     public void release(String requestId) {
+        release(requestId, 0L);
+    }
+
+    /**
+     * 释放并上报实测服务时长（驱动 {@link BackendLatencyModel} 自校正）。
+     * <p>
+     * 释放前先从准入登记中取出后端、估算规模与预测时长（释放后登记即被清除），
+     * 再释放资源。失败路径（转发错误、上游异常）调用方应传 0，避免污染模型。
+     *
+     * @param requestId    请求 id
+     * @param actualMillis 实测服务时长（毫秒）；0 表示不更新
+     */
+    public void release(String requestId, long actualMillis) {
+        AdmissionState.OccupancyInfo info = latencyModel == null ? null : state.occupancyOf(requestId);
         state.release(requestId);
+        if (info != null && info.estTokens() > 0 && actualMillis > 0) {
+            latencyModel.recordActual(info.backendId(), info.estTokens(),
+                    info.predictedMillis(), actualMillis);
+        }
     }
 
     /**
@@ -294,16 +370,78 @@ public class AdmissionScheduler {
     }
 
     /**
-     * Retry-After 启发式估算（文档 §4.5）。
+     * 排队时长估算（文档 §4.5 的改进实现）：按上下文规模估算本次请求预计需要等待的秒数。
      * <p>
-     * 按在途请求数给出保守估算值，并夹在上下限之间。
+     * 估算逻辑：对每个候选后端，取该后端全部在途请求的预测服务时长之和
+     * （容量为 1 时即排队总时长；容量大于 1 时近似为单槽最长占用），
+     * 再叠加本次请求自身的预测服务时长，取候选中的最小值，向上取整为秒。
+     * 无时长模型（{@code latencyModel == null}）或无估算规模时，退回按在途总数的启发式。
+     * 结果夹在 {@code [MIN_RETRY_AFTER_SECONDS, maxRetryAfterSeconds]} 之间。
      *
+     * @param sessionId 被阻塞的会话（会话忙时用于定位其后端；可为 null）
+     * @param estTokens 本次请求的估算 token 规模（0 表示未知）
      * @return 建议重试秒数
      */
-    private int retryAfterSeconds() {
-        int inflight = state.totalInflight();
-        return Math.max(MIN_RETRY_AFTER_SECONDS, Math.min(MAX_RETRY_AFTER_SECONDS,
-                inflight <= 0 ? 2 : 2 + inflight));
+    private int retryAfterSecondsFor(String sessionId, int estTokens) {
+        long waitMillis = estimateQueueWaitMillis(sessionId, estTokens);
+        if (waitMillis <= 0) {
+            // 无模型或无估算规模：退回旧启发式（按在途总数）
+            int inflight = state.totalInflight();
+            return Math.max(MIN_RETRY_AFTER_SECONDS, Math.min(maxRetryAfterSeconds,
+                    inflight <= 0 ? 2 : 2 + inflight));
+        }
+        int seconds = (int) Math.ceil(waitMillis / 1000.0) + ROUND_UP_BUFFER_SECONDS;
+        return Math.max(MIN_RETRY_AFTER_SECONDS, Math.min(maxRetryAfterSeconds, seconds));
+    }
+
+    /**
+     * 候选后端集合内估算排队等待毫秒数：取各候选后端的最小值。
+     *
+     * @return 等待毫秒数；无时长模型或无候选返回 0（调用方退回启发式）
+     */
+    private long estimateQueueWaitMillis(String sessionId, int estTokens) {
+        if (latencyModel == null || estTokens <= 0) {
+            return 0L;
+        }
+        List<BackendPool> candidates;
+        if (sessionId != null && !sessionId.isBlank()) {
+            // 会话忙：等待的是本会话正在处理的后端
+            String backendId = state.backendOfSession(sessionId);
+            if (backendId == null) {
+                return 0L;
+            }
+            candidates = backendPoolService.schedulable().stream()
+                    .filter(b -> backendId.equals(b.getBackendId()))
+                    .toList();
+            if (candidates.isEmpty()) {
+                return 0L;
+            }
+        } else {
+            // 后端已满 / 等级不足 / 槽位竞争：所有可调度的后端都是候选
+            candidates = backendPoolService.schedulable();
+            if (candidates.isEmpty()) {
+                return 0L;
+            }
+        }
+
+        long best = Long.MAX_VALUE;
+        for (BackendPool backend : candidates) {
+            String backendId = backend.getBackendId();
+            int capacity = Math.max(1, state.capacityOf(backendId));
+            // 在途请求的预测服务时长之和（容量 >1 时近似单槽最长：总和/容量 与单条最大值取合理近似，
+            // 这里采用总和/容量向上取整，避免高估）
+            long inflightSum = 0L;
+            for (Integer tokens : state.estimatedTokensInflight(backendId)) {
+                inflightSum += tokens > 0
+                        ? latencyModel.estimateServiceMillis(backendId, tokens)
+                        : BackendLatencyModel.DEFAULT_SERVICE_MILLIS;
+            }
+            long queued = Math.max(inflightSum / capacity, inflightSum > 0 ? 1 : 0);
+            long own = latencyModel.estimateServiceMillis(backendId, estTokens);
+            long wait = queued + own;
+            best = Math.min(best, wait);
+        }
+        return best == Long.MAX_VALUE ? 0L : best;
     }
 
     /**
@@ -311,7 +449,7 @@ public class AdmissionScheduler {
      * <p>
      * 权重越高，被选中的频率越高，等待应越短：
      * {@code retryAfter = base * totalWeight / weight}，夹在
-     * [{@link #MIN_RETRY_AFTER_SECONDS}, {@link #MAX_RETRY_AFTER_SECONDS}] 之间。
+     * [{@link #MIN_RETRY_AFTER_SECONDS}, {@link #maxRetryAfterSeconds}] 之间。
      *
      * @param weight 本 Key 权重
      * @param all    全部 Key 权重
@@ -323,7 +461,7 @@ public class AdmissionScheduler {
             return MIN_RETRY_AFTER_SECONDS;
         }
         int seconds = (int) Math.ceil(2.0 * total / weight);
-        return Math.max(MIN_RETRY_AFTER_SECONDS, Math.min(MAX_RETRY_AFTER_SECONDS, seconds));
+        return Math.max(MIN_RETRY_AFTER_SECONDS, Math.min(maxRetryAfterSeconds, seconds));
     }
 
     /** 当前在途总数（诊断用） */
