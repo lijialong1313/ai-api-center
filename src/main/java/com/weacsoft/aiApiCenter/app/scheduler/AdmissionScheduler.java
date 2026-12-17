@@ -44,9 +44,6 @@ public class AdmissionScheduler {
      */
     private final int maxRetryAfterSeconds;
 
-    /** 估算服务时长时追加的安全余量（比例）：覆盖生成侧不可预知的输出长度 */
-    private static final double SAFETY_MARGIN = 0.1;
-
     /** 估算时长换算为秒时的向上取整偏移：估算偏短会让客户端过早重试造成空转 */
     private static final int ROUND_UP_BUFFER_SECONDS = 2;
 

@@ -136,7 +136,7 @@ class AdminBaseIntegrationTest {
     }
 
     @Test
-    @DisplayName("非管理员登录后被 403 拦下（认证不等于授权）")
+    @DisplayName("非管理员登录后被 302 到无权限提示页（认证不等于授权）")
     void nonAdminIsForbidden() throws Exception {
         // 造一个非管理员账号（普通学生角色）
         AdminUser normal = AdminUser.findByStaffNo("S0001");
@@ -153,9 +153,12 @@ class AdminBaseIntegrationTest {
 
         String token = issueToken(savedNormal);
 
+        // RequireAdmin 对「已登录但非管理员」返回 302 → /admin/forbidden 提示页；
+        // 只有「账号已停用」才是纯 403。
         mockMvc.perform(get("/admin")
                         .header("Authorization", "Bearer " + token))
-                .andExpect(status().isForbidden());
+                .andExpect(status().is3xxRedirection())
+                .andExpect(header().string("Location", "/admin/forbidden"));
     }
 
     /**

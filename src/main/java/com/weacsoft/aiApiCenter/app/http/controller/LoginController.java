@@ -108,15 +108,16 @@ public class LoginController {
 
             Response response = ResponseBuilder.redirect(target);
             if (token != null && !token.isBlank()) {
-                response.addCookie(buildTokenCookie(token));
+                response.addCookie(buildTokenCookie(token, request));
             }
             return response;
         } catch (SsoService.SsoException e) {
             log.warn("[sso] 回调失败: {}", e.getMessage());
             return failPage(e.getMessage());
         } catch (Exception e) {
+            // 未知异常细节只进日志，不回显浏览器（避免泄露内部实现）
             log.error("[sso] 回调异常", e);
-            return failPage("登录失败：" + e.getMessage());
+            return failPage("登录失败，请稍后重试或联系管理员");
         }
     }
 
@@ -130,7 +131,7 @@ public class LoginController {
             log.debug("[sso] 登出时清理令牌失败（忽略）: {}", e.getMessage());
         }
         Response response = ResponseBuilder.redirect("/admin/login");
-        response.addCookie(clearTokenCookie());
+        response.addCookie(clearTokenCookie(request));
         return response;
     }
 
@@ -157,6 +158,13 @@ public class LoginController {
      * <p>
      * 优先级：显式配置 → 按当前请求推导（支持部署在虚拟目录 / 反向代理后）。
      * 推导值时保留 scheme/host/port，只替换路径为回调地址。
+     * <p>
+     * 反向代理（TLS 终结）场景：nginx 以 http 转发到本服务时，
+     * {@code request.getScheme()} 会得到 http、{@code Host} 头也可能是内网地址，
+     * 推导出 http-on-443 的错误回调（部署包 secrets.bat 显式配置 SSO_REDIRECT_URI
+     * 正是为了规避这一点）。这里在推导路径上优先采信 {@code X-Forwarded-Proto} /
+     * {@code X-Forwarded-Host}——它们由反代写入、标识公网侧真实 scheme 与 host。
+     * 未配置显式回调且反代未传转发头时，仍退回 servlet 推导值。
      */
     private String resolveRedirectUri(Request request) {
         String configured = ssoProperties.getRedirectUri();
@@ -167,14 +175,26 @@ public class LoginController {
         if (servletRequest == null) {
             return "/admin/sso/callback";
         }
-        String scheme = servletRequest.getScheme();
-        String host = servletRequest.getHeader("Host");
+        // 反代转发头优先（X-Forwarded-Proto 可能是逗号分隔链，取最左侧=客户端侧原始值）
+        String scheme = firstForwardedToken(servletRequest.getHeader("X-Forwarded-Proto"),
+                servletRequest.getScheme());
+        String host = firstForwardedToken(servletRequest.getHeader("X-Forwarded-Host"),
+                servletRequest.getHeader("Host"));
         if (host == null || host.isBlank()) {
             host = servletRequest.getServerName()
                     + (servletRequest.getServerPort() > 0 ? ":" + servletRequest.getServerPort() : "");
         }
         String contextPath = servletRequest.getContextPath() == null ? "" : servletRequest.getContextPath();
         return scheme + "://" + host + contextPath + "/admin/sso/callback";
+    }
+
+    /** 取 X-Forwarded-* 链最左侧 token（客户端侧原始值）；空则回退 fallback */
+    private static String firstForwardedToken(String forwarded, String fallback) {
+        if (forwarded == null || forwarded.isBlank()) {
+            return fallback;
+        }
+        String first = forwarded.split(",")[0].trim();
+        return first.isEmpty() ? fallback : first;
     }
 
     /** 登录失败页面：渲染登录页并回显原因 */
@@ -186,22 +206,46 @@ public class LoginController {
         ));
     }
 
-    /** 构造 JWT Cookie（HttpOnly + SameSite=Lax，避免被脚本读取） */
-    private jakarta.servlet.http.Cookie buildTokenCookie(String token) {
+    /**
+     * 构造 JWT Cookie（HttpOnly + SameSite=Lax，避免被脚本读取）。
+     * <p>
+     * 请求经 HTTPS 到达时附加 {@code Secure}（生产为 nginx TLS 终结 + X-Forwarded-Proto，
+     * 或直连 TLS），防止令牌经明文 HTTP 泄漏；纯本地 http 开发环境不加，否则浏览器拒收 Cookie。
+     */
+    private jakarta.servlet.http.Cookie buildTokenCookie(String token, Request request) {
         jakarta.servlet.http.Cookie cookie = new jakarta.servlet.http.Cookie(TOKEN_COOKIE, token);
         cookie.setPath("/");
         cookie.setHttpOnly(true);
         cookie.setMaxAge((int) (24 * 3600));
         cookie.setAttribute("SameSite", "Lax");
+        if (isSecureRequest(request)) {
+            cookie.setSecure(true);
+        }
         return cookie;
     }
 
-    /** 清除 JWT Cookie */
-    private jakarta.servlet.http.Cookie clearTokenCookie() {
+    /** 清除 JWT Cookie（属性须与签发时一致，Secure 判定同上） */
+    private jakarta.servlet.http.Cookie clearTokenCookie(Request request) {
         jakarta.servlet.http.Cookie cookie = new jakarta.servlet.http.Cookie(TOKEN_COOKIE, "");
         cookie.setPath("/");
         cookie.setHttpOnly(true);
         cookie.setMaxAge(0);
+        if (isSecureRequest(request)) {
+            cookie.setSecure(true);
+        }
         return cookie;
+    }
+
+    /**
+     * 当前请求是否安全（HTTPS）：直连 TLS，或反代传入 {@code X-Forwarded-Proto: https}。
+     * 转发链取最左侧 token（客户端侧原始值），与 {@link #resolveRedirectUri} 口径一致。
+     */
+    private static boolean isSecureRequest(Request request) {
+        HttpServletRequest servletRequest = request.getRequest();
+        if (servletRequest == null) {
+            return false;
+        }
+        String proto = firstForwardedToken(servletRequest.getHeader("X-Forwarded-Proto"), null);
+        return "https".equalsIgnoreCase(proto) || servletRequest.isSecure();
     }
 }

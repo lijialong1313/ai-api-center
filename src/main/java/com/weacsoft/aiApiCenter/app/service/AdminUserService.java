@@ -52,7 +52,7 @@ public class AdminUserService {
      * @param role    {@code admin} / {@code user}，非法值按 user 处理
      * @return 新建的账号；学工号已存在时返回 null
      */
-    public AdminUser create(String staffNo, String name, String role) {
+    public synchronized AdminUser create(String staffNo, String name, String role) {
         if (staffNo == null || staffNo.isBlank()) {
             return null;
         }
@@ -126,19 +126,71 @@ public class AdminUserService {
         return saved;
     }
 
-    /** 启用 / 停用 */
+    /**
+     * 带最后管理员守卫的更新：若本次变更会使「最后一个可用管理员」失去管理员身份
+     * 或被停用，则拒绝并返回 {@code null}（与 {@link #delete} 的守卫口径一致）。
+     * <p>
+     * 认证开启后若把唯一管理员降权或停用，将无人能进入管理后台（RequireAdmin 拦下所有人），
+     * 只能改库恢复——守卫在写入前拦截这一不可逆状态。
+     *
+     * @return 更新后的账号；账号不存在或命中最后管理员守卫返回 {@code null}
+     */
+    public AdminUser updateGuarded(Long id, String name, String role, Boolean enabled) {
+        AdminUser user = AdminUser.findById(id);
+        if (user == null) {
+            return null;
+        }
+        if (wouldRemoveLastAdmin(user, role, enabled)) {
+            log.warn("[admin-user] 拒绝把最后一个可用管理员降权/停用: id={}, staffNo={}", id, user.getStaffNo());
+            return null;
+        }
+        return update(id, name, role, enabled);
+    }
+
+    /**
+     * 判断「把该账号改成 role/enabled 后」是否会移除最后一个可用管理员。
+     * 仅当它当前是可用管理员（isAdmin 且启用），且变更后不再满足，且全库仅此一个可用管理员时成立。
+     */
+    private boolean wouldRemoveLastAdmin(AdminUser user, String role, Boolean enabled) {
+        if (!user.isAdmin() || !Boolean.TRUE.equals(user.getEnabled())) {
+            return false;
+        }
+        boolean willBeAdmin = (role != null && !role.isBlank())
+                ? ROLE_ADMIN.equals(normalizeRole(role))
+                : true;
+        boolean willBeEnabled = enabled != null ? enabled : true;
+        if (willBeAdmin && willBeEnabled) {
+            return false;   // 仍是可用管理员，无风险
+        }
+        // 它将不再是可用管理员：数一下全库可用管理员是否只有它一个
+        long activeAdmins = AdminUser.all().stream().filter(AdminUser::isAdmin).count();
+        return activeAdmins <= 1;
+    }
+
+    /**
+     * 启用 / 停用。
+     * <p>
+     * 不做「最后管理员」守卫（守卫统一放在控制器层，见 {@link #updateGuarded}），
+     * 以便批量运维脚本可以停用任意账号。
+     *
+     * @return 更新后的账号；账号不存在返回 {@code null}
+     */
     public AdminUser setEnabled(Long id, boolean enabled) {
         return update(id, null, enabled);
     }
 
-    /** 切换 admin / user */
+    /**
+     * 切换 admin / user。
+     *
+     * @return 切换后的账号；账号不存在返回 {@code null}
+     */
     public AdminUser toggleRole(Long id) {
         AdminUser user = AdminUser.findById(id);
         if (user == null) {
             return null;
         }
         String next = ROLE_ADMIN.equalsIgnoreCase(user.getRole()) ? ROLE_USER : ROLE_ADMIN;
-        return update(id, next, null);
+        return update(id, null, next, null);
     }
 
     /**

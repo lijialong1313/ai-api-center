@@ -5,136 +5,467 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>@yield('title', '管理后台') · AI API Center</title>
     <style>
+        /* ============ Material Design 3 设计系统（离线内联，无外部依赖） ============ */
         :root {
-            --bg: #f4f6f9;
-            --card: #ffffff;
-            --border: #e3e8ef;
-            --text: #1f2933;
-            --muted: #6b7785;
-            --primary: #2563eb;
-            --primary-dark: #1d4ed8;
-            --danger: #dc2626;
-            --success: #16a34a;
-            --warn: #d97706;
+            --md-primary: #4355b9;
+            --md-primary-hover: #3a4aa6;
+            --md-on-primary: #ffffff;
+            --md-primary-container: #dee0ff;
+            --md-primary-container-hover: #d3d6f8;
+            --md-on-primary-container: #00105c;
+            --md-primary-alpha: rgba(67, 85, 185, 0.08);
+
+            --md-surface: #faf9fc;
+            --md-surface-container-low: #f4f3f9;
+            --md-surface-container: #eeedf4;
+            --md-surface-container-high: #e8e7ee;
+
+            --md-on-surface: #1a1b20;
+            --md-on-surface-variant: #45464f;
+            --md-outline: #757680;
+            --md-outline-variant: #c9c9d3;
+
+            --md-error: #ba1a1a;
+            --md-error-hover: #a01818;
+            --md-on-error: #ffffff;
+            --md-error-container: #ffdad6;
+            --md-on-error-container: #410002;
+
+            --md-success: #15803d;
+            --md-success-container: #dcfce7;
+            --md-on-success-container: #14532d;
+            --md-warning: #b45309;
+            --md-warning-container: #fef3c7;
+            --md-on-warning-container: #78350f;
+
+            --md-radius-sm: 8px;
+            --md-radius-md: 12px;
+            --md-radius-lg: 16px;
+            --md-radius-full: 999px;
+            --md-shadow-1: 0 1px 2px rgba(16, 18, 28, 0.10), 0 1px 3px 1px rgba(16, 18, 28, 0.06);
+            --md-shadow-2: 0 4px 8px 3px rgba(16, 18, 28, 0.10), 0 1px 3px rgba(16, 18, 28, 0.12);
         }
         * { box-sizing: border-box; }
         body {
             margin: 0;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
-            background: var(--bg);
-            color: var(--text);
+            font-family: "Roboto", "Noto Sans SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            background: var(--md-surface-container-low);
+            color: var(--md-on-surface);
             font-size: 14px;
-            line-height: 1.6;
+            line-height: 1.55;
+            -webkit-font-smoothing: antialiased;
         }
-        .layout { display: flex; min-height: 100vh; }
-        .sidebar {
-            width: 220px;
-            background: #111827;
-            color: #cbd5e1;
-            padding: 20px 0;
+        .mono { font-family: ui-monospace, SFMono-Regular, Consolas, "Courier New", monospace; font-size: 12.5px; }
+        .muted { color: var(--md-on-surface-variant); }
+
+        /* ---------- 外壳与导航抽屉 ---------- */
+        .md-shell { display: flex; min-height: 100vh; }
+        .md-drawer {
+            width: 256px; flex-shrink: 0; background: var(--md-surface);
+            position: sticky; top: 0; height: 100vh; overflow-y: auto;
+            display: flex; flex-direction: column;
+        }
+        .md-drawer-brand { display: flex; align-items: center; gap: 12px; padding: 20px 18px 16px; }
+        .md-logo {
+            width: 38px; height: 38px; border-radius: 10px; background: var(--md-primary);
+            color: var(--md-on-primary); display: flex; align-items: center; justify-content: center;
+            font-size: 14px; font-weight: 700; letter-spacing: 0.5px; flex-shrink: 0;
+        }
+        .md-brand-text { font-size: 15px; font-weight: 600; line-height: 1.25; }
+        .md-brand-text small { display: block; font-weight: 400; font-size: 11px; color: var(--md-on-surface-variant); }
+        .md-nav { padding: 6px 10px; display: flex; flex-direction: column; gap: 2px; flex: 1; }
+        .md-nav-item {
+            display: flex; align-items: center; gap: 12px; height: 50px; padding: 0 18px;
+            border-radius: var(--md-radius-full); color: var(--md-on-surface-variant);
+            text-decoration: none; font-weight: 500; font-size: 13.5px;
+            transition: background 0.15s, color 0.15s;
+        }
+        .md-nav-item svg { width: 21px; height: 21px; fill: currentColor; flex-shrink: 0; }
+        .md-nav-item:hover { background: var(--md-surface-container); }
+        .md-nav-item--active { background: var(--md-primary-container); color: var(--md-on-primary-container); }
+        .md-drawer-foot { padding: 14px; }
+        .md-foot-card {
+            background: var(--md-surface-container-low); border-radius: var(--md-radius-md);
+            padding: 12px 14px;
+        }
+        .md-foot-title { font-size: 12px; font-weight: 600; margin-bottom: 4px; }
+        .md-foot-sub { font-size: 11.5px; color: var(--md-on-surface-variant); line-height: 1.5; }
+        .md-scrim { display: none; }
+
+        /* ---------- 主区与顶栏 ---------- */
+        .md-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+        .md-topbar {
+            position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 10px;
+            height: 64px; padding: 0 20px; background: var(--md-surface);
+            border-bottom: 1px solid var(--md-outline-variant);
+        }
+        .md-topbar-title { font-size: 19px; font-weight: 600; margin: 0; flex: 1; min-width: 0; }
+        .md-topbar-right { display: flex; align-items: center; gap: 8px; }
+        .md-userchip {
+            display: flex; align-items: center; gap: 10px; padding: 4px 14px 4px 4px;
+            border-radius: var(--md-radius-full); background: var(--md-surface-container);
+        }
+        .md-avatar {
+            width: 34px; height: 34px; border-radius: 50%; background: var(--md-primary-container);
+            color: var(--md-on-primary-container); display: flex; align-items: center; justify-content: center;
             flex-shrink: 0;
         }
-        .sidebar .brand {
-            padding: 0 20px 20px;
-            font-size: 16px;
-            font-weight: 600;
-            color: #fff;
-            border-bottom: 1px solid #1f2937;
-            margin-bottom: 12px;
+        .md-avatar svg { width: 20px; height: 20px; fill: currentColor; }
+        .md-userchip-name { font-size: 13px; font-weight: 600; line-height: 1.25; }
+        .md-userchip-sub { font-size: 11px; color: var(--md-on-surface-variant); line-height: 1.25; }
+
+        .md-content { padding: 24px 26px 48px; flex: 1; }
+
+        /* ---------- 按钮 ---------- */
+        .md-btn {
+            display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+            height: 40px; padding: 0 22px; border-radius: var(--md-radius-full); border: none;
+            background: var(--md-primary); color: var(--md-on-primary);
+            font: inherit; font-size: 14px; font-weight: 500; cursor: pointer;
+            text-decoration: none; white-space: nowrap;
+            transition: background 0.15s, box-shadow 0.15s;
         }
-        .sidebar .brand small { display: block; font-weight: 400; font-size: 11px; color: #94a3b8; }
-        .sidebar a {
-            display: block;
-            padding: 10px 20px;
-            color: #cbd5e1;
-            text-decoration: none;
-            border-left: 3px solid transparent;
+        .md-btn:hover { background: var(--md-primary-hover); }
+        .md-btn svg { width: 18px; height: 18px; fill: currentColor; }
+        .md-btn--tonal { background: var(--md-primary-container); color: var(--md-on-primary-container); }
+        .md-btn--tonal:hover { background: var(--md-primary-container-hover); }
+        .md-btn--outlined {
+            background: transparent; border: 1px solid var(--md-outline); color: var(--md-primary);
         }
-        .sidebar a:hover { background: #1f2937; color: #fff; }
-        .sidebar a.active { background: #1f2937; color: #fff; border-left-color: var(--primary); }
-        .main { flex: 1; padding: 24px 32px; min-width: 0; }
-        .topbar {
-            display: flex; justify-content: space-between; align-items: center;
-            margin-bottom: 20px; padding-bottom: 16px; border-bottom: 1px solid var(--border);
+        .md-btn--outlined:hover { background: var(--md-primary-alpha); }
+        .md-btn--text { background: transparent; color: var(--md-primary); padding: 0 14px; }
+        .md-btn--text:hover { background: var(--md-primary-alpha); }
+        .md-btn--danger { background: var(--md-error); color: var(--md-on-error); }
+        .md-btn--danger:hover { background: var(--md-error-hover); }
+        .md-btn--sm { height: 32px; padding: 0 16px; font-size: 13px; }
+        .md-btn[disabled] { opacity: 0.5; cursor: not-allowed; }
+        .md-icon-btn {
+            display: inline-flex; align-items: center; justify-content: center;
+            width: 40px; height: 40px; border-radius: 50%; border: none; background: transparent;
+            color: var(--md-on-surface-variant); cursor: pointer; flex-shrink: 0;
+            transition: background 0.15s, color 0.15s; text-decoration: none;
         }
-        .topbar h1 { font-size: 20px; margin: 0; }
-        .topbar .who { color: var(--muted); font-size: 13px; }
-        .topbar .who a { color: var(--danger); margin-left: 10px; }
-        .card {
-            background: var(--card); border: 1px solid var(--border); border-radius: 8px;
-            padding: 20px; margin-bottom: 20px;
+        .md-icon-btn:hover { background: rgba(26, 27, 32, 0.08); }
+        .md-icon-btn svg { width: 20px; height: 20px; fill: currentColor; }
+        .md-icon-btn--sm { width: 32px; height: 32px; }
+        .md-icon-btn--sm svg { width: 18px; height: 18px; }
+        .md-icon-btn--danger { color: var(--md-error); }
+        .md-icon-btn--danger:hover { background: rgba(186, 26, 26, 0.08); }
+        .md-btn:focus-visible, .md-icon-btn:focus-visible, .md-nav-item:focus-visible {
+            outline: 2px solid var(--md-primary); outline-offset: 2px;
         }
-        .card h2 { font-size: 15px; margin: 0 0 16px; }
-        table { width: 100%; border-collapse: collapse; }
-        th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); }
-        th { font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; }
-        tr:last-child td { border-bottom: none; }
-        input[type=text], input[type=number], input[type=url], select {
-            padding: 7px 10px; border: 1px solid var(--border); border-radius: 6px;
-            font-size: 13px; font-family: inherit; width: 100%;
+
+        /* ---------- 表单控件 ---------- */
+        .md-field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
+        .md-field > label, .md-field-label {
+            font-size: 12px; font-weight: 500; color: var(--md-on-surface-variant); letter-spacing: 0.2px;
         }
-        input:focus, select:focus { outline: none; border-color: var(--primary); }
-        .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; }
-        .field { display: flex; flex-direction: column; gap: 4px; }
-        .field label { font-size: 12px; color: var(--muted); }
-        .field.grow { flex: 1; min-width: 160px; }
-        .btn {
-            display: inline-block; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--border);
-            background: #fff; color: var(--text); cursor: pointer; font-size: 13px;
-            font-family: inherit; text-decoration: none; white-space: nowrap;
+        .md-input, .md-select, .md-textarea {
+            width: 100%; padding: 10px 14px; border-radius: var(--md-radius-sm);
+            border: 1px solid var(--md-outline); background: var(--md-surface);
+            color: var(--md-on-surface); font: inherit; font-size: 14px;
+            transition: border-color 0.15s, box-shadow 0.15s;
         }
-        .btn:hover { background: #f8fafc; }
-        .btn-primary { background: var(--primary); border-color: var(--primary); color: #fff; }
-        .btn-primary:hover { background: var(--primary-dark); }
-        .btn-danger { color: var(--danger); border-color: #fecaca; }
-        .btn-danger:hover { background: #fef2f2; }
-        .btn-sm { padding: 4px 10px; font-size: 12px; }
-        .badge {
-            display: inline-block; padding: 2px 8px; border-radius: 10px;
-            font-size: 11px; font-weight: 600;
+        .md-input:focus, .md-select:focus, .md-textarea:focus {
+            outline: none; border-color: var(--md-primary);
+            box-shadow: 0 0 0 1px var(--md-primary);
         }
-        .badge-ok { background: #dcfce7; color: var(--success); }
-        .badge-off { background: #f1f5f9; color: var(--muted); }
-        .badge-warn { background: #fef3c7; color: var(--warn); }
-        .badge-bad { background: #fee2e2; color: var(--danger); }
-        .alert { padding: 12px 16px; border-radius: 6px; margin-bottom: 16px; font-size: 13px; }
-        .alert-error { background: #fef2f2; border: 1px solid #fecaca; color: var(--danger); }
-        .alert-info { background: #eff6ff; border: 1px solid #bfdbfe; color: var(--primary-dark); }
-        .alert-warn { background: #fffbeb; border: 1px solid #fde68a; color: var(--warn); }
-        .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
-        .muted { color: var(--muted); }
-        .stats { display: flex; gap: 16px; flex-wrap: wrap; }
-        .stat {
-            flex: 1; min-width: 150px; background: var(--card); border: 1px solid var(--border);
-            border-radius: 8px; padding: 16px;
+        .md-input::placeholder { color: var(--md-on-surface-variant); opacity: 0.65; }
+        .md-input[disabled], .md-select[disabled] { background: var(--md-surface-container); color: var(--md-on-surface-variant); cursor: not-allowed; }
+        .md-textarea { min-height: 80px; resize: vertical; }
+        .md-hint { font-size: 12px; color: var(--md-on-surface-variant); line-height: 1.5; }
+        .md-field--grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 16px; }
+        .md-field--grid .md-field { margin-bottom: 12px; }
+        .md-field--grid .md-field--full { grid-column: 1 / -1; }
+
+        /* ---------- 开关 ---------- */
+        .md-switch { position: relative; display: inline-flex; align-items: center; cursor: pointer; vertical-align: middle; }
+        .md-switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+        .md-switch-track {
+            position: relative; display: inline-block; width: 46px; height: 28px;
+            border-radius: var(--md-radius-full); background: var(--md-surface-container-high);
+            border: 2px solid var(--md-outline); transition: background 0.18s, border-color 0.18s;
         }
-        .stat .n { font-size: 26px; font-weight: 600; }
-        .stat .l { font-size: 12px; color: var(--muted); }
-        .inline-form { display: inline; }
-        .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+        .md-switch-track::after {
+            content: ''; position: absolute; top: 50%; left: 4px; transform: translateY(-50%);
+            width: 14px; height: 14px; border-radius: 50%; background: var(--md-outline);
+            transition: left 0.18s, width 0.18s, height 0.18s, background 0.18s;
+        }
+        .md-switch input:checked + .md-switch-track { background: var(--md-primary); border-color: var(--md-primary); }
+        .md-switch input:checked + .md-switch-track::after {
+            left: 18px; width: 20px; height: 20px; background: var(--md-on-primary);
+        }
+        .md-switch input:focus-visible + .md-switch-track { box-shadow: 0 0 0 3px rgba(67, 85, 185, 0.25); }
+
+        /* ---------- 状态芯片 ---------- */
+        .md-chip {
+            display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px;
+            border-radius: var(--md-radius-sm); background: var(--md-surface-container-high);
+            color: var(--md-on-surface-variant); font-size: 12px; font-weight: 500; white-space: nowrap;
+        }
+        .md-chip::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: 0.8; }
+        .md-chip--ok { background: var(--md-success-container); color: var(--md-on-success-container); }
+        .md-chip--warn { background: var(--md-warning-container); color: var(--md-on-warning-container); }
+        .md-chip--error { background: var(--md-error-container); color: var(--md-on-error-container); }
+        .md-chip--neutral { background: var(--md-surface-container-high); color: var(--md-on-surface-variant); }
+        .md-chip--primary { background: var(--md-primary-container); color: var(--md-on-primary-container); }
+
+        /* ---------- 数据表格 ---------- */
+        .md-table-wrap {
+            background: var(--md-surface); border-radius: var(--md-radius-lg);
+            box-shadow: var(--md-shadow-1); overflow-x: auto; margin-bottom: 20px;
+        }
+        table.md-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+        .md-table th {
+            padding: 12px 16px; text-align: left; font-size: 12px; font-weight: 600;
+            color: var(--md-on-surface-variant); border-bottom: 1px solid var(--md-outline-variant);
+            white-space: nowrap;
+        }
+        .md-table td { padding: 12px 16px; border-bottom: 1px solid var(--md-outline-variant); vertical-align: middle; }
+        .md-table tbody tr { transition: background 0.12s; }
+        .md-table tbody tr:hover { background: var(--md-surface-container-low); }
+        .md-table tbody tr:last-child td { border-bottom: none; }
+        .md-cell-actions { display: flex; gap: 2px; justify-content: flex-end; align-items: center; }
+
+        /* ---------- 对话框 ---------- */
+        .md-dialog-overlay {
+            position: fixed; inset: 0; z-index: 100; display: none;
+            align-items: center; justify-content: center; padding: 20px;
+            background: rgba(16, 17, 24, 0.45);
+        }
+        .md-dialog-overlay.open { display: flex; }
+        .md-dialog {
+            background: var(--md-surface-container-high); border-radius: 24px; padding: 24px;
+            width: min(560px, 100%); max-height: 86vh; overflow-y: auto;
+            box-shadow: var(--md-shadow-2); animation: mdPop 0.16s ease-out;
+        }
+        @keyframes mdPop {
+            from { opacity: 0; transform: scale(0.96) translateY(8px); }
+            to { opacity: 1; transform: none; }
+        }
+        .md-dialog-title { font-size: 20px; font-weight: 600; margin: 0 0 6px; }
+        .md-dialog-body { font-size: 14px; color: var(--md-on-surface-variant); margin-bottom: 4px; line-height: 1.6; }
+        .md-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+
+        /* ---------- 横幅提示 ---------- */
+        .md-banner {
+            display: flex; align-items: flex-start; gap: 10px; padding: 12px 16px;
+            border-radius: var(--md-radius-md); margin-bottom: 16px; font-size: 13.5px; line-height: 1.55;
+        }
+        .md-banner svg { width: 18px; height: 18px; fill: currentColor; flex-shrink: 0; margin-top: 2px; }
+        .md-banner--error { background: var(--md-error-container); color: var(--md-on-error-container); }
+        .md-banner--info { background: var(--md-primary-container); color: var(--md-on-primary-container); }
+        .md-banner--warn { background: var(--md-warning-container); color: var(--md-on-warning-container); }
+
+        /* ---------- 卡片 / 统计 / 空状态 ---------- */
+        .md-card {
+            background: var(--md-surface); border-radius: var(--md-radius-lg);
+            box-shadow: var(--md-shadow-1); padding: 20px 22px; margin-bottom: 20px;
+        }
+        .md-card-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+        .md-card-title { font-size: 15px; font-weight: 600; margin: 0; }
+        .md-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 20px; }
+        .md-stat-card { background: var(--md-surface); border-radius: var(--md-radius-lg); box-shadow: var(--md-shadow-1); padding: 20px; }
+        .md-stat-card .n { font-size: 26px; font-weight: 700; line-height: 1.2; }
+        .md-stat-card .l { font-size: 12.5px; color: var(--md-on-surface-variant); margin-top: 4px; }
+        .md-stat-card a { color: inherit; text-decoration: none; }
+        .md-stat-card a:hover { text-decoration: underline; }
+        .md-empty {
+            background: var(--md-surface); border-radius: var(--md-radius-lg); box-shadow: var(--md-shadow-1);
+            text-align: center; padding: 56px 24px; margin-bottom: 20px;
+        }
+        .md-empty svg { width: 44px; height: 44px; fill: var(--md-on-surface-variant); opacity: 0.45; margin-bottom: 12px; }
+        .md-empty-title { font-size: 16px; font-weight: 600; }
+        .md-empty-sub { font-size: 13px; color: var(--md-on-surface-variant); margin-top: 4px; }
+
+        /* ---------- Toast ---------- */
+        #mdToastHost {
+            position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 200;
+            display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none;
+        }
+        .md-toast {
+            background: #23242e; color: #f2f1f6; padding: 10px 18px; border-radius: var(--md-radius-sm);
+            font-size: 13px; box-shadow: var(--md-shadow-2); opacity: 0; transform: translateY(8px);
+            transition: opacity 0.18s, transform 0.18s; max-width: min(480px, calc(100vw - 32px));
+        }
+        .md-toast.show { opacity: 1; transform: none; }
+
+        /* ---------- 响应式：窄屏抽屉改 Off-canvas ---------- */
+        @media (max-width: 960px) {
+            .md-drawer {
+                position: fixed; left: 0; top: 0; bottom: 0; height: 100vh; z-index: 60;
+                transform: translateX(-100%); transition: transform 0.2s ease; box-shadow: none;
+            }
+            body.md-drawer-open .md-drawer { transform: translateX(0); box-shadow: var(--md-shadow-2); }
+            .md-scrim {
+                display: none; position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, 0.35);
+            }
+            body.md-drawer-open .md-scrim { display: block; }
+            .md-content { padding: 16px 14px 40px; }
+            .md-field--grid { grid-template-columns: 1fr; }
+            .md-userchip-meta { display: none; }
+        }
+        @media (min-width: 961px) {
+            .md-topbar-burger { display: none; }
+            .md-scrim { display: none !important; }
+        }
     </style>
 </head>
-<body>
-<div class="layout">
-    <aside class="sidebar">
-        <div class="brand">AI API Center<small>vLLM 排队中间件</small></div>
-        <a href="/admin" class="@if(isset($active) && $active == 'dashboard')active@endif">控制台</a>
-        <a href="/admin/api-keys" class="@if(isset($active) && $active == 'api-keys')active@endif">API Key 管理</a>
-        <a href="/admin/backends" class="@if(isset($active) && $active == 'backends')active@endif">GPU 后端管理</a>
-        <a href="/admin/users" class="@if(isset($active) && $active == 'users')active@endif">管理员管理</a>
-    </aside>
-    <div class="main">
-        <div class="topbar">
-            <h1>@yield('title', '管理后台')</h1>
-            @if(isset($user) && $user != null)
-            <div class="who">
-                {{ $user->getName() }}（{{ $user->getStaffNo() }}）
-                <a href="/admin/logout">退出登录</a>
-            </div>
-            @endif
+<body data-flash-message="">
+<div class="md-shell">
+    <aside class="md-drawer" id="mdDrawer">
+        <div class="md-drawer-brand">
+            <div class="md-logo">AI</div>
+            <div class="md-brand-text">AI API Center<small>vLLM 排队中间件</small></div>
         </div>
-        @yield('content')
+        <nav class="md-nav">
+            <a class="md-nav-item @if(isset($active) && $active == 'dashboard')md-nav-item--active@endif" href="/admin">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/></svg>
+                <span>控制台</span>
+            </a>
+            <a class="md-nav-item @if(isset($active) && $active == 'api-keys')md-nav-item--active@endif" href="/admin/api-keys">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.65 10C11.83 7.67 9.61 6 7 6c-3.31 0-6 2.69-6 6s2.69 6 6 6c2.61 0 4.83-1.67 5.65-4H17v4h4v-4h2v-4H12.65zM7 14c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z"/></svg>
+                <span>API Key 管理</span>
+            </a>
+            <a class="md-nav-item @if(isset($active) && $active == 'backends')md-nav-item--active@endif" href="/admin/backends">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13H4c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h16c.55 0 1-.45 1-1v-6c0-.55-.45-1-1-1zm-2 5H6v-2h12v2zM18 11H6c-.55 0-1-.45-1-1V4c0-.55.45-1 1-1h12c.55 0 1 .45 1 1v6c0 .55-.45 1-1 1zm-2-5H8v2h8V6z"/></svg>
+                <span>GPU 后端</span>
+            </a>
+            <a class="md-nav-item @if(isset($active) && $active == 'users')md-nav-item--active@endif" href="/admin/users">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
+                <span>管理员账号</span>
+            </a>
+        </nav>
+        <div class="md-drawer-foot">
+            <div class="md-foot-card">
+                <div class="md-foot-title">快速接入</div>
+                <div class="md-foot-sub">新建 API Key → 添加 GPU 后端 → 客户端 baseURL 指向本服务 /v1</div>
+            </div>
+        </div>
+    </aside>
+    <div class="md-scrim" onclick="mdToggleDrawer(false)"></div>
+    <div class="md-main">
+        <header class="md-topbar">
+            <button type="button" class="md-icon-btn md-topbar-burger" onclick="mdToggleDrawer()" aria-label="打开导航菜单">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z"/></svg>
+            </button>
+            <h1 class="md-topbar-title">@yield('title', '管理后台')</h1>
+            <div class="md-topbar-right">
+                @if(isset($user) && $user != null)
+                <div class="md-userchip">
+                    <div class="md-avatar">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
+                    </div>
+                    <div class="md-userchip-meta">
+                        <div class="md-userchip-name">{{ $user->getName() }}</div>
+                        <div class="md-userchip-sub">{{ $user->getStaffNo() }}</div>
+                    </div>
+                </div>
+                <a class="md-icon-btn" href="/admin/logout" title="退出登录" aria-label="退出登录">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z"/></svg>
+                </a>
+                @endif
+            </div>
+        </header>
+        <main class="md-content">
+            @yield('content')
+        </main>
     </div>
 </div>
+<div id="mdToastHost"></div>
+<script>
+(function () {
+    function esc(s) { var d = document.createElement('div'); d.textContent = (s === null || s === undefined) ? '' : String(s); return d.innerHTML; }
+
+    window.mdToast = function (msg) {
+        var host = document.getElementById('mdToastHost');
+        var t = document.createElement('div');
+        t.className = 'md-toast';
+        t.textContent = msg;
+        host.appendChild(t);
+        requestAnimationFrame(function () { t.classList.add('show'); });
+        setTimeout(function () { t.classList.remove('show'); setTimeout(function () { t.remove(); }, 240); }, 2400);
+    };
+
+    window.mdCopy = function (text) {
+        var done = function () { window.mdToast('已复制到剪贴板'); };
+        function fallback() {
+            var ta = document.createElement('textarea');
+            ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+            document.body.appendChild(ta); ta.select();
+            try { document.execCommand('copy'); done(); } catch (e) { window.mdToast('复制失败，请手动选择后复制'); }
+            ta.remove();
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(done, fallback);
+        } else { fallback(); }
+    };
+
+    window.mdToggleDialog = function (id) {
+        var el = document.getElementById(id);
+        if (!el) return;
+        var opening = !el.classList.contains('open');
+        el.classList.toggle('open', opening);
+        if (opening) {
+            var f = el.querySelector('.md-input, .md-select, .md-textarea');
+            if (f) setTimeout(function () { f.focus(); }, 80);
+        }
+    };
+
+    window.mdConfirm = function (msg, title) {
+        return new Promise(function (resolve) {
+            var ov = document.createElement('div');
+            ov.className = 'md-dialog-overlay';
+            ov.innerHTML =
+                '<div class="md-dialog" role="dialog" aria-modal="true">' +
+                '<div class="md-dialog-title">' + esc(title || '确认操作') + '</div>' +
+                '<div class="md-dialog-body">' + esc(msg) + '</div>' +
+                '<div class="md-dialog-actions">' +
+                '<button type="button" class="md-btn md-btn--text" data-md-no>取消</button>' +
+                '<button type="button" class="md-btn md-btn--danger" data-md-yes>确定</button>' +
+                '</div></div>';
+            document.body.appendChild(ov);
+            requestAnimationFrame(function () { ov.classList.add('open'); });
+            var closed = false;
+            function close(val) {
+                if (closed) return; closed = true;
+                ov.classList.remove('open');
+                setTimeout(function () { ov.remove(); }, 180);
+                resolve(val);
+            }
+            ov.querySelector('[data-md-yes]').addEventListener('click', function () { close(true); });
+            ov.querySelector('[data-md-no]').addEventListener('click', function () { close(false); });
+            ov.addEventListener('click', function (e) { if (e.target === ov) close(false); });
+            ov._mdEsc = function () { close(false); };
+            setTimeout(function () { ov.querySelector('[data-md-no]').focus(); }, 80);
+        });
+    };
+
+    window.mdToggleDrawer = function (force) {
+        var b = document.body;
+        var open = (force === undefined) ? !b.classList.contains('md-drawer-open') : !!force;
+        b.classList.toggle('md-drawer-open', open);
+    };
+
+    document.addEventListener('click', function (e) {
+        var t = e.target;
+        if (t && t.classList && t.classList.contains('md-dialog-overlay')) {
+            if (t._mdEsc) t._mdEsc(); else t.classList.remove('open');
+        }
+    });
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') {
+            var opens = document.querySelectorAll('.md-dialog-overlay.open');
+            if (opens.length) {
+                var last = opens[opens.length - 1];
+                if (last._mdEsc) last._mdEsc(); else last.classList.remove('open');
+            }
+        }
+    });
+
+    var fm = document.body.getAttribute('data-flash-message');
+    if (fm) window.mdToast(fm);
+})();
+</script>
 </body>
 </html>

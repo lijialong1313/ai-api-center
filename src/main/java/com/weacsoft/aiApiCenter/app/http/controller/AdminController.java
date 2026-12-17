@@ -86,6 +86,7 @@ public class AdminController {
                 // 集合长度在控制器算好传进去：Blade 里没有 size() 函数
                 "keyTotal", keys.size(),
                 "newKey", newKey,
+                "message", request.query("message"),
                 "active", "api-keys"
         ));
     }
@@ -94,29 +95,56 @@ public class AdminController {
      * 新建 Key（表单提交）。
      * <p>
      * 明文只在这里出现一次：重定向到列表页时用 query 参数带回，页面提示「仅显示一次」。
+     * weight/level/concurrency 缺省走 service 端钳制（weight&lt;=0→1、level&lt;0→0、
+     * concurrency&lt;1→1）；非法值按 400 拒绝，不静默回退。
      */
     public Response createApiKey(Request request) {
         String label = request.input("label");
-        Integer weight = parseInt(request.input("weight"), 1);
-        Integer level = parseInt(request.input("level"), 0);
-        Integer concurrency = parseInt(request.input("concurrency"), 1);
-        ApiKeyService.CreatedKey created = apiKeyService.create(label, weight, level, concurrency);
+        Integer weight = parseIntOrNull(request.input("weight"));
+        if (request.input("weight") != null && weight == null) {
+            return ResponseBuilder.error(400, "weight 必须是整数");
+        }
+        Integer level = parseIntOrNull(request.input("level"));
+        if (request.input("level") != null && level == null) {
+            return ResponseBuilder.error(400, "level 必须是整数");
+        }
+        Integer concurrency = parseIntOrNull(request.input("concurrency"));
+        if (request.input("concurrency") != null && concurrency == null) {
+            return ResponseBuilder.error(400, "concurrency 必须是整数");
+        }
+        ApiKeyService.CreatedKey created = apiKeyService.create(label,
+                weight == null ? 1 : weight,
+                level == null ? 0 : level,
+                concurrency == null ? 1 : concurrency);
         return ResponseBuilder.redirect("/admin/api-keys?newKey="
                 + urlEncode(created.plaintext()));
     }
 
-    /** 修改权重 / 名称 / 启用状态 / 会话并发上限（表单提交后回列表页）。 */
+    /**
+     * 修改权重 / 名称 / 启用状态 / 会话并发上限（表单提交后回列表页）。
+     * <p>
+     * 数值字段非法（如 weight=abc）按 400 拒绝而不是静默回退默认值：
+     * 提交值 ≠ 生效值且无提示会让管理员误以为设置成功。
+     */
     public Response updateApiKey(Request request) {
         Long id = parseLong(request.input("id"));
         if (id == null) {
             return ResponseBuilder.error(400, "缺少 id");
         }
-        Integer weight = request.input("weight") == null ? null : parseInt(request.input("weight"), 1);
+        Integer weight = parseIntOrNull(request.input("weight"));
+        if (request.input("weight") != null && weight == null) {
+            return ResponseBuilder.error(400, "weight 必须是整数");
+        }
         String label = request.input("label");
         Boolean enabled = parseBool(request.input("enabled"));
-        Integer level = request.input("level") == null ? null : parseInt(request.input("level"), 0);
-        Integer concurrency = request.input("concurrency") == null
-                ? null : parseInt(request.input("concurrency"), 1);
+        Integer level = parseIntOrNull(request.input("level"));
+        if (request.input("level") != null && level == null) {
+            return ResponseBuilder.error(400, "level 必须是整数");
+        }
+        Integer concurrency = parseIntOrNull(request.input("concurrency"));
+        if (request.input("concurrency") != null && concurrency == null) {
+            return ResponseBuilder.error(400, "concurrency 必须是整数");
+        }
         apiKeyService.update(id, label, weight, enabled, level, concurrency);
         return ResponseBuilder.redirect("/admin/api-keys");
     }
@@ -154,14 +182,15 @@ public class AdminController {
         return ResponseBuilder.redirect("/admin/api-keys");
     }
 
-    /** 删除 Key。 */
+    /** 删除 Key。删除结果如实回显（service 在 id 不存在时返回 false）。 */
     public Response deleteApiKey(Request request) {
         Long id = parseLong(request.input("id"));
         if (id == null) {
             return ResponseBuilder.error(400, "缺少 id");
         }
-        apiKeyService.delete(id);
-        return ResponseBuilder.redirect("/admin/api-keys");
+        boolean ok = apiKeyService.delete(id);
+        String msg = ok ? "已删除" : "Key 不存在或删除失败";
+        return ResponseBuilder.redirect("/admin/api-keys?message=" + urlEncode(msg));
     }
 
     // ==================== GPU 后端管理 ====================
@@ -180,39 +209,58 @@ public class AdminController {
         ));
     }
 
-    /** 新建后端。 */
+    /**
+     * 新建后端。数值字段非法按 400 拒绝（与 updateApiKey 一致，不静默回退）。
+     */
     public Response createBackend(Request request) {
+        Integer capacity = parseIntOrNull(request.input("capacity"));
+        if (request.input("capacity") != null && capacity == null) {
+            return ResponseBuilder.error(400, "capacity 必须是整数");
+        }
+        Integer minLevel = parseIntOrNull(request.input("minLevel"));
+        if (request.input("minLevel") != null && minLevel == null) {
+            return ResponseBuilder.error(400, "minLevel 必须是整数");
+        }
         backendPoolService.create(
                 request.input("backendId"),
                 request.input("name"),
                 request.input("baseUrl"),
-                parseInt(request.input("capacity"), 1),
+                capacity,
                 request.input("healthPath"),
                 request.input("apiKey"),
                 request.input("defaultModel"),
-                parseInt(request.input("minLevel"), 0)
+                minLevel
         );
         return ResponseBuilder.redirect("/admin/backends?message=" + urlEncode("后端已创建"));
     }
 
-    /** 编辑后端（地址 / 容量 / 健康路径）。 */
+    /** 编辑后端（地址 / 容量 / 健康路径 / 上游 Key / 主模型 / 等级门槛）。 */
     public Response updateBackend(Request request) {
         Long id = parseLong(request.input("id"));
         if (id == null) {
             return ResponseBuilder.error(400, "缺少 id");
         }
+        Integer capacity = parseIntOrNull(request.input("capacity"));
+        if (request.input("capacity") != null && capacity == null) {
+            return ResponseBuilder.error(400, "capacity 必须是整数");
+        }
+        Integer minLevel = parseIntOrNull(request.input("minLevel"));
+        if (request.input("minLevel") != null && minLevel == null) {
+            return ResponseBuilder.error(400, "minLevel 必须是整数");
+        }
         backendPoolService.update(
                 id,
                 request.input("name"),
                 request.input("baseUrl"),
-                request.input("capacity") == null ? null : parseInt(request.input("capacity"), 1),
+                capacity,
                 parseBool(request.input("enabled")),
                 request.input("healthPath"),
                 // 空串表示「清空」，null 表示「不改」。表单未提交该字段时 input() 返回 null，
-                // 所以「留空保持不变」这个交互靠它成立。
+                // 所以「留空保持不变」这个交互靠它成立。nullEmpty 中间件对这两个字段
+                // 走例外（见 ConvertEmptyStringsToNullMiddleware），空串得以保留。
                 request.input("apiKey"),
                 request.input("defaultModel"),
-                request.input("minLevel") == null ? null : parseInt(request.input("minLevel"), 0)
+                minLevel
         );
         return ResponseBuilder.redirect("/admin/backends?message=" + urlEncode("后端已更新"));
     }
@@ -232,14 +280,15 @@ public class AdminController {
         return ResponseBuilder.redirect("/admin/backends?message=" + urlEncode("状态已切换"));
     }
 
-    /** 删除后端。 */
+    /** 删除后端。删除结果如实回显（service 在 id 不存在时返回 false）。 */
     public Response deleteBackend(Request request) {
         Long id = parseLong(request.input("id"));
         if (id == null) {
             return ResponseBuilder.error(400, "缺少 id");
         }
-        backendPoolService.delete(id);
-        return ResponseBuilder.redirect("/admin/backends?message=" + urlEncode("后端已删除"));
+        boolean ok = backendPoolService.delete(id);
+        String msg = ok ? "后端已删除" : "后端不存在或删除失败";
+        return ResponseBuilder.redirect("/admin/backends?message=" + urlEncode(msg));
     }
 
     /** 手动触发健康检查。 */
@@ -296,7 +345,12 @@ public class AdminController {
                 + urlEncode("已创建：" + created.getStaffNo()));
     }
 
-    /** 修改角色 / 启用状态。 */
+    /**
+     * 修改角色 / 启用状态。
+     * <p>
+     * 走最后管理员守卫：若本次变更会移除最后一个可用管理员（降权或停用），
+     * 拒绝写入并回列表页提示——否则认证开启后无人能进后台，只能改库恢复。
+     */
     public Response updateAdminUser(Request request) {
         Long id = parseLong(request.input("id"));
         if (id == null) {
@@ -304,22 +358,33 @@ public class AdminController {
         }
         Boolean enabled = parseBool(request.input("enabled"));
         String role = request.input("role");
-        adminUserService.update(id, request.input("name"), role, enabled);
-        return ResponseBuilder.redirect("/admin/users?message=" + urlEncode("已更新"));
+        AdminUser updated = adminUserService.updateGuarded(id, request.input("name"), role, enabled);
+        String msg = updated == null
+                ? "更新被拒绝：账号不存在，或不能停用/降权最后一个可用管理员"
+                : "已更新";
+        return ResponseBuilder.redirect("/admin/users?message=" + urlEncode(msg));
     }
 
-    /** 在 admin / user 之间切换。 */
+    /** 在 admin / user 之间切换（带最后管理员守卫）。 */
     public Response toggleAdminUserRole(Request request) {
         Long id = parseLong(request.input("id"));
         if (id == null) {
             return ResponseBuilder.error(400, "缺少 id");
         }
-        AdminUser updated = adminUserService.toggleRole(id);
-        String msg = updated == null ? "账号不存在" : ("角色已切换为 " + updated.getRole());
+        AdminUser user = adminUserService.get(id);
+        if (user == null) {
+            return ResponseBuilder.error(404, "账号不存在");
+        }
+        String next = AdminUserService.ROLE_ADMIN.equalsIgnoreCase(user.getRole())
+                ? AdminUserService.ROLE_USER : AdminUserService.ROLE_ADMIN;
+        AdminUser updated = adminUserService.updateGuarded(id, null, next, null);
+        String msg = updated == null
+                ? "切换被拒绝：不能降权最后一个可用管理员"
+                : ("角色已切换为 " + updated.getRole());
         return ResponseBuilder.redirect("/admin/users?message=" + urlEncode(msg));
     }
 
-    /** 启用 / 停用账号。 */
+    /** 启用 / 停用账号（停用最后一个可用管理员会被拒绝）。 */
     public Response toggleAdminUserEnabled(Request request) {
         Long id = parseLong(request.input("id"));
         if (id == null) {
@@ -329,8 +394,12 @@ public class AdminController {
         if (user == null) {
             return ResponseBuilder.error(404, "账号不存在");
         }
-        adminUserService.setEnabled(id, !Boolean.TRUE.equals(user.getEnabled()));
-        return ResponseBuilder.redirect("/admin/users?message=" + urlEncode("状态已切换"));
+        boolean next = !Boolean.TRUE.equals(user.getEnabled());
+        AdminUser updated = adminUserService.updateGuarded(id, null, null, next);
+        String msg = updated == null
+                ? "操作被拒绝：不能停用最后一个可用管理员"
+                : "状态已切换";
+        return ResponseBuilder.redirect("/admin/users?message=" + urlEncode(msg));
     }
 
     /**
@@ -368,14 +437,14 @@ public class AdminController {
         }
     }
 
-    private static Integer parseInt(String value, Integer fallback) {
+    private static Integer parseIntOrNull(String value) {
         if (value == null || value.isBlank()) {
-            return fallback;
+            return null;
         }
         try {
             return Integer.parseInt(value.trim());
         } catch (NumberFormatException e) {
-            return fallback;
+            return null;
         }
     }
 

@@ -28,7 +28,9 @@ public class RequireAdmin implements Middleware {
             return ResponseBuilder.forbidden("账号已停用，请联系管理员");
         }
         if (!user.isAdmin()) {
-            return ResponseBuilder.forbidden("当前账号没有管理后台权限（需要教师/管理员角色）");
+            // 已登录但非管理员：跳专门提示页而不是纯文本 403，避免用户以为系统坏了。
+            // /admin/forbidden 在本组内（认证已通过），RequireAdmin 不会拦它，可达。
+            return ResponseBuilder.redirect("/admin/forbidden");
         }
         return next.apply(request);
     }

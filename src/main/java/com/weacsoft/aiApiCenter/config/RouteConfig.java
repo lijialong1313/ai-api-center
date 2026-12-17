@@ -74,6 +74,12 @@ public class RouteConfig {
             // 登出
             admin.get("/logout", loginController::logout);
 
+            // ---------- 无权限提示页：已登录但非管理员 ----------
+            // 必须独立于下面的 protectedAdmin 组：该组挂 RequireAdmin，
+            // 若把 /admin/forbidden 留在组内，非管理员访问会被重定向回自身造成死循环。
+            // 未登录（无 token）时 currentAdmin.ofOrAnonymous 渲染匿名视图，同样安全。
+            admin.get("/forbidden", adminController::forbidden);
+
             // ---------- 管理后台：需要登录 + 管理员权限 ----------
             //
             // app.admin.auth-enabled=false 时跳过认证，改用虚拟管理员，供本机联调使用。
@@ -89,7 +95,6 @@ public class RouteConfig {
                 // 概览
                 protectedAdmin.get("", adminController::index);
                 protectedAdmin.get("/", adminController::index);
-                protectedAdmin.get("/forbidden", adminController::forbidden);
 
                 // 当前登录者（JSON）
                 protectedAdmin.get("/me", loginController::me);

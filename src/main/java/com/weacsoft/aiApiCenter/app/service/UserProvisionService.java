@@ -31,11 +31,23 @@ public class UserProvisionService {
 
     /**
      * 按统一身份认证返回的身份开通 / 更新本地账号。
+     * <p>
+     * 方法级 synchronized：JVM 内闭合「查后插」竞态（同一学工号并发首次登录不会建出两条记录）。
+     * 不依赖数据库唯一索引（jaravel-vendor 的 Schema API 无建唯一索引能力，且既有重复行会让
+     * 建索引失败阻断启动），单实例部署下 synchronized 已足够。
+     * <p>
+     * 同步规则：
+     * <ul>
+     *   <li>姓名 / 部门 / 角色列表以认证系统为准，每次登录刷新；但 allRoles 缺失（null）时
+     *       <b>保留本地已存值</b>，避免 IdP 未返回角色列表时把本地数据清成 null；</li>
+     *   <li>命中管理员角色且本地已是 admin 之外的角色 → 自动提权（覆盖后台人工调低的旧值）；</li>
+     *   <li>不自动降级（本地 admin 不因角色列表未命中被降权），不自动重新启用停用账号。</li>
+     * </ul>
      *
      * @param ssoUser 认证系统返回的用户身份
      * @return 本地账号（已持久化）
      */
-    public AdminUser provision(SsoService.SsoUser ssoUser) {
+    public synchronized AdminUser provision(SsoService.SsoUser ssoUser) {
         AdminUser existing = AdminUser.findByStaffNo(ssoUser.staffNo());
         boolean isAdmin = matchesAdminRole(ssoUser);
 
@@ -44,12 +56,19 @@ public class UserProvisionService {
         user.setName(ssoUser.name());
         user.setCollege(ssoUser.college());
         user.setRoleName(ssoUser.roleName());
-        user.setAllRoles(ssoUser.allRoles() == null ? null : String.join(",", ssoUser.allRoles()));
+        // allRoles 缺失时不覆盖本地已存值（IdP 未返回角色列表 ≠ 角色被清空）
+        if (ssoUser.allRoles() != null) {
+            user.setAllRoles(String.join(",", ssoUser.allRoles()));
+        }
         user.setLastLoginAt(TimestampFill.nowString());
         if (existing == null) {
             user.setRole(isAdmin ? "admin" : "user");
             user.setEnabled(true);
             user.setCreatedAt(TimestampFill.nowString());
+        } else if (isAdmin && !AdminUserService.ROLE_ADMIN.equals(user.getRole())) {
+            // 命中管理员角色但本地角色未同步（如后台曾人工降权、或角色配置后来才加上）→ 自动提权
+            log.info("[sso] 账号自动提权: staffNo={}, 旧角色={} -> admin", ssoUser.staffNo(), user.getRole());
+            user.setRole(AdminUserService.ROLE_ADMIN);
         }
         user.setUpdatedAt(TimestampFill.nowString());
 

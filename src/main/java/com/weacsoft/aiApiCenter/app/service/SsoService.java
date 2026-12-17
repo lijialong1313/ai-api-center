@@ -4,6 +4,7 @@ import com.weacsoft.aiApiCenter.config.SsoProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
@@ -34,10 +35,32 @@ public class SsoService {
     /** 会话中保存本次登录发起时使用的 redirect_uri，保证「授权」与「换令牌」两端一致 */
     public static final String SESSION_REDIRECT_URI = "sso.redirect_uri";
 
+    /** 连接认证系统超时（秒）：IdP 无响应时快速失败，不让浏览器挂在登录页 */
+    private static final int CONNECT_TIMEOUT_SECONDS = 5;
+
+    /** 读取认证系统超时（秒）：OAuth2 接口正常都在秒级，15s 足够宽松又不会无限挂起 */
+    private static final int READ_TIMEOUT_SECONDS = 15;
+
     private final SsoProperties props;
 
     public SsoService(SsoProperties props) {
         this.props = props;
+    }
+
+    /**
+     * 构造带连接 / 读取超时的 HTTP 客户端。
+     * <p>
+     * 认证系统不可达时，无超时的调用会让登录回调线程长时间挂起；
+     * 显式超时保证故障能在秒级暴露并转为可读的错误页。
+     */
+    private RestClient buildHttpClient() {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(CONNECT_TIMEOUT_SECONDS * 1000);
+        factory.setReadTimeout(READ_TIMEOUT_SECONDS * 1000);
+        return RestClient.builder()
+                .baseUrl(props.getBaseUrl())
+                .requestFactory(factory)
+                .build();
     }
 
     /**
@@ -79,7 +102,7 @@ public class SsoService {
      */
     @SuppressWarnings("unchecked")
     public SsoUser exchangeCode(String code, String redirectUri) {
-        RestClient http = RestClient.builder().baseUrl(props.getBaseUrl()).build();
+        RestClient http = buildHttpClient();
 
         MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
         form.add("grant_type", "authorization_code");
@@ -97,19 +120,24 @@ public class SsoService {
                     .retrieve()
                     .body(Map.class);
         } catch (Exception e) {
-            log.warn("[sso] 换取令牌失败: {}", e.getMessage());
-            throw new SsoException("统一认证换取令牌失败：" + e.getMessage());
+            // 详情只进日志；面向用户的消息保持泛化，避免把内部异常细节回显到浏览器
+            log.warn("[sso] 换取令牌失败: {}", e.getMessage(), e);
+            throw new SsoException("统一认证服务暂时不可用，请稍后重试或联系管理员");
         }
         if (token == null) {
-            throw new SsoException("统一认证未返回令牌");
+            log.warn("[sso] 换取令牌：认证系统返回空响应");
+            throw new SsoException("统一认证返回异常，请稍后重试或联系管理员");
         }
         Object err = token.get("error");
         if (err != null) {
-            throw new SsoException("统一认证拒绝：" + token.get("error_description"));
+            // error_description 可能含内部细节，仅记日志
+            log.warn("[sso] 认证系统拒绝授权: error={}, description={}", err, token.get("error_description"));
+            throw new SsoException("统一认证拒绝了本次登录，请联系管理员核对应用配置");
         }
         String accessToken = str(token.get("access_token"));
         if (accessToken == null || accessToken.isBlank()) {
-            throw new SsoException("统一认证未返回 access_token");
+            log.warn("[sso] 换取令牌：响应中缺少 access_token");
+            throw new SsoException("统一认证返回异常，请稍后重试或联系管理员");
         }
 
         Map<String, Object> data;
@@ -123,15 +151,17 @@ public class SsoService {
                     .retrieve()
                     .body(Map.class);
         } catch (Exception e) {
-            log.warn("[sso] 获取用户信息失败: {}", e.getMessage());
-            throw new SsoException("统一认证获取用户信息失败：" + e.getMessage());
+            log.warn("[sso] 获取用户信息失败: {}", e.getMessage(), e);
+            throw new SsoException("统一认证服务暂时不可用，请稍后重试或联系管理员");
         }
         if (data == null) {
-            throw new SsoException("统一认证未返回用户信息");
+            log.warn("[sso] 获取用户信息：认证系统返回空响应");
+            throw new SsoException("统一认证返回异常，请稍后重试或联系管理员");
         }
         Object derr = data.get("error");
         if (derr != null) {
-            throw new SsoException("获取用户信息失败：" + data.get("error_description"));
+            log.warn("[sso] 获取用户信息被拒: error={}, description={}", derr, data.get("error_description"));
+            throw new SsoException("统一认证拒绝了本次登录，请联系管理员核对应用配置");
         }
         return toUser(data);
     }

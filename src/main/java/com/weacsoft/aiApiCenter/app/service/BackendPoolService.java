@@ -4,6 +4,8 @@ import com.weacsoft.aiApiCenter.app.model.BackendPool;
 import com.weacsoft.jaravel.vendor.database.TimestampFill;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 
@@ -31,8 +33,24 @@ public class BackendPoolService {
 
     private final SchedulerConfigCache configCache;
 
+    /**
+     * 准入状态（删除后端时同步清掉槽位/容量表，避免幽灵容量）。
+     * <p>
+     * 用 {@code @Lazy} + 构造器注入打破循环依赖：AdmissionScheduler 已依赖本服务，
+     * 本服务再直接依赖 AdmissionState 会成环。Lazy 代理延迟到首次调用（运行期，
+     * 不在 Bean 创建期）才解析目标，环即被打破。
+     */
+    private final com.weacsoft.aiApiCenter.app.scheduler.AdmissionState admissionState;
+
     public BackendPoolService(SchedulerConfigCache configCache) {
+        this(configCache, null);
+    }
+
+    @Autowired
+    public BackendPoolService(SchedulerConfigCache configCache,
+                              @Lazy com.weacsoft.aiApiCenter.app.scheduler.AdmissionState admissionState) {
         this.configCache = configCache;
+        this.admissionState = admissionState;
     }
 
     /**
@@ -197,6 +215,11 @@ public class BackendPoolService {
         }
         BackendPool.self().newQuery().where("id", id).delete();
         configCache.invalidateWeights();
+        // 同步清理准入状态：否则 backendInflight/backendCapacity 残留幽灵条目，
+        // 重建同名 backendId 时会带着旧在途数与新容量误判「后端已满」。
+        if (admissionState != null) {
+            admissionState.removeBackend(pool.getBackendId());
+        }
         log.info("[backend] 删除后端: id={}", id);
         return true;
     }

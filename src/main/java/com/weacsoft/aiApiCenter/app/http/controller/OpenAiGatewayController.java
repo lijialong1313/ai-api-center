@@ -47,6 +47,29 @@ public class OpenAiGatewayController {
     /** 转发超时：要大于「单次 Retry-After 上限 + 单次生成耗时」（客户端文档 §3.2） */
     private static final Duration FORWARD_TIMEOUT = Duration.ofMinutes(30);
 
+    /**
+     * 流空闲看门狗阈值：响应头已收到但 body 流连续 N 秒无任何字节时判定上游卡死。
+     * <p>
+     * {@code HttpRequest.timeout} 只覆盖到响应头，不中断 body {@code InputStream}
+     * 上的阻塞读取（F2）。若上游在生成中途挂起（vLLM OOM、网络半开连接），
+     * 透传线程会永久阻塞在 {@code in.read}，占死会话槽位，同会话后续请求持续 503。
+     * 该看门狗在空闲超阈值时关闭底层流，令 {@code read} 抛 IOException，
+     * 走既有的 finally 释放路径回收槽位。
+     * <p>
+     * 300 秒依据：估算服务时长上限约 1800 秒（AdmissionScheduler），但正常生成
+     * 每隔数秒必有 token 输出；空闲 5 分钟基本可断定是卡死而非慢生成。
+     * 长思考型模型（推理链长但无输出）可能逼近该值，故阈值取宽并留日志。
+     */
+    private static final long STREAM_IDLE_TIMEOUT_SECONDS = 300;
+
+    /** 看门狗守护线程池：每个在途流一个线程，流结束即退出，不阻塞 JVM 关闭 */
+    private final java.util.concurrent.ScheduledExecutorService streamWatchdog =
+            java.util.concurrent.Executors.newScheduledThreadPool(2, r -> {
+                Thread t = new Thread(r, "stream-watchdog");
+                t.setDaemon(true);
+                return t;
+            });
+
     private final ApiKeyService apiKeyService;
     private final AdmissionScheduler scheduler;
 
@@ -184,13 +207,37 @@ public class OpenAiGatewayController {
         // 阻塞至超时，期间会话与槽位持续占用，同会话后续请求持续返回 503。
         // 非流式响应（JSON，含 Content-Length）读取到末尾即自然结束。
         final boolean sseFinal = sse;
+        // 看门狗状态：最后收到字节的时间戳 + 底层流引用。
+        // volatile 保证看门狗线程可见；close 可能并发触发，用 AtomicBoolean 防重入重复关闭。
+        final java.util.concurrent.atomic.AtomicLong lastByteAt =
+                new java.util.concurrent.atomic.AtomicLong(System.nanoTime());
+        final java.util.concurrent.atomic.AtomicBoolean watchdogFired =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        final InputStream[] streamHolder = new InputStream[1];
+        java.util.concurrent.ScheduledFuture<?> watchdogFuture = streamWatchdog.scheduleAtFixedRate(() -> {
+            long idleSeconds = (System.nanoTime() - lastByteAt.get()) / 1_000_000_000L;
+            if (idleSeconds >= STREAM_IDLE_TIMEOUT_SECONDS && watchdogFired.compareAndSet(false, true)) {
+                log.warn("[gateway] 流空闲看门狗触发 backend={} idle={}s requestId={} —— 关闭上游流释放槽位",
+                        backend.getBackendId(), idleSeconds, requestId);
+                try {
+                    if (streamHolder[0] != null) {
+                        streamHolder[0].close();   // 令阻塞中的 in.read 抛 IOException
+                    }
+                } catch (Exception ignore) {
+                    // 流可能已被透传线程关闭；忽略重复关闭异常
+                }
+            }
+        }, STREAM_IDLE_TIMEOUT_SECONDS, STREAM_IDLE_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS);
+
         Response response = ResponseBuilder.stream(status, contentType, outputStream -> {
             try (InputStream in = upstreamResponse.body()) {
+                streamHolder[0] = in;
                 byte[] buffer = new byte[4096];
                 int read;
                 // 跨 4096 边界扫描 [DONE]：终结标记可能被切开
                 String tail = "";
                 while ((read = in.read(buffer)) != -1) {
+                    lastByteAt.set(System.nanoTime());   // 有字节到达，刷新空闲计时
                     outputStream.write(buffer, 0, read);
                     outputStream.flush();
                     if (sseFinal) {
@@ -203,7 +250,8 @@ public class OpenAiGatewayController {
                     }
                 }
             } finally {
-                // 释放点：终结标记转发完毕 / EOF / 写失败（客户端断开）三种路径都会到这里。
+                watchdogFuture.cancel(false);   // 流正常结束（或异常退出），撤掉看门狗
+                // 释放点：终结标记转发完毕 / EOF / 写失败（客户端断开）/ 看门狗关流四种路径都会到这里。
                 // 不能提前到「收到响应头」——那时 vLLM 仍在生成，提前释放会使并发上限失效。
                 // 实测时长一并上报（驱动延迟模型自校正）：读流异常路径 elapsed 依然有效，
                 // 但写失败时该值可能失真，仅用于估算排队，不影响正确性。

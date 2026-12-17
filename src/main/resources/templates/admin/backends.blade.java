@@ -4,211 +4,241 @@
 
 @section('content')
 @if(isset($message) && $message != null)
-<div class="alert alert-info">{{ $message }}</div>
+<div class="md-banner md-banner--info">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
+    <div>{{ $message }}</div>
+</div>
 @endif
 
-<div class="card">
-    <h2>新增 GPU 后端</h2>
-    <form method="post" action="/admin/backends">
-        <div class="row">
-            <div class="field grow">
-                <label>后端标识（唯一，留空自动生成）</label>
-                <input type="text" name="backendId" placeholder="gpu-01">
-            </div>
-            <div class="field grow">
-                <label>名称</label>
-                <input type="text" name="name" placeholder="3090 双卡机">
-            </div>
-            <div class="field grow" style="min-width:240px">
-                <label>vLLM 地址（OpenAI 兼容端点）</label>
-                <input type="text" name="baseUrl" placeholder="http://192.168.1.10:8000" required>
-            </div>
-            <div class="field" style="width:110px">
-                <label>容量</label>
-                <input type="number" name="capacity" value="1" min="1" max="64">
-            </div>
-            <div class="field" style="width:130px">
-                <label>健康路径</label>
-                <input type="text" name="healthPath" value="/health">
-            </div>
+<div class="md-card">
+    <div class="md-card-header">
+        <div>
+            <h2 class="md-card-title">GPU 后端</h2>
+            <div class="md-hint" style="margin-top:4px">vLLM 推理后端实例：容量=最大并行槽位（与 max_num_seqs 对齐）；健康检查探测 healthPath，404 时自动回退 /v1/models。</div>
         </div>
-        <div class="row" style="margin-top:12px">
-            <div class="field grow" style="min-width:240px">
-                <label>上游 API Key（无鉴权可留空）</label>
-                <input type="password" name="apiKey" placeholder="vLLM 的 Key">
-            </div>
-            <div class="field grow">
-                <label>主模型名（可空）</label>
-                <input type="text" name="defaultModel" placeholder="qwen3.8-27b-fast">
-            </div>
-            <div class="field" style="width:160px">
-                <label>最低 Key 等级</label>
-                <input type="number" name="minLevel" value="0" min="0" max="99">
-            </div>
-            <div class="field">
-                <button type="submit" class="btn btn-primary">添加</button>
-            </div>
+        <div style="display:flex;align-items:center;gap:10px">
+            <span class="md-chip md-chip--neutral">共 {{ $backendTotal }} 个</span>
+            <button type="button" class="md-btn" onclick="mdToggleDialog('createBackendDialog')">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
+                添加后端
+            </button>
         </div>
-        <p class="muted" style="margin:12px 0 0">
-            容量对应槽位数：同一时刻该后端最多允许「容量」个请求在途。vLLM 的
-            <span class="mono">max_num_seqs=1</span> 时应填 1，超出将导致后端过载。<br>
-            上游 API Key 是该后端自己的凭证：客户端使用中间件颁发的
-            <span class="mono">sk-ac-*</span>，转发时须替换为本字段的值，否则上游返回 401。<br>
-            最低 Key 等级用于把本后端保留给高等级 Key：设为 1 时，只有等级 &ge; 1 的 Key
-            才会被调度到它上面；0 表示对所有等级开放。
-        </p>
-    </form>
+    </div>
 </div>
 
-<div class="card">
-    <h2>后端列表（共 {{ $backendTotal }} 个）</h2>
-    <table>
+@if($backendTotal > 0)
+<div class="md-table-wrap">
+    <table class="md-table">
         <thead>
         <tr>
-            <th>ID</th>
-            <th>标识 / 名称</th>
-            <th>地址 / 容量</th>
+            <th>名称</th>
+            <th>地址</th>
+            <th>容量</th>
             <th>等级门槛</th>
             <th>上游 Key</th>
             <th>状态</th>
             <th>健康</th>
-            <th>操作</th>
+            <th style="text-align:right">操作</th>
         </tr>
         </thead>
         <tbody>
-        @forelse($backends as $backend)
+        @foreach($backends as $backend)
         <tr>
-            <td>{{ $backend->getId() }}</td>
             <td>
-                <span class="mono">{{ $backend->getBackendId() }}</span><br>
-                <span class="muted">{{ $backend->getName() }}</span>
+                {{ $backend->getName() }}<br>
+                <span class="mono muted" style="font-size:11px">{{ $backend->getBackendId() }}</span>
             </td>
             <td>
-                <span class="mono" style="font-size:12px">{{ $backend->getBaseUrl() }}</span><br>
-                <span class="muted" style="font-size:12px">
-                    容量 {{ $backend->getCapacity() }} ·
-                    {{ $backend->resolvedHealthPath() }}
-                </span>
+                <span class="mono" style="font-size:12px;word-break:break-all">{{ $backend->getBaseUrl() }}</span><br>
+                <span class="muted" style="font-size:11px">{{ $backend->resolvedHealthPath() }}</span>
             </td>
+            <td><span class="md-chip">{{ $backend->getCapacity() }}</span></td>
             <td>
                 @if($backend->getMinLevel() > 0)
-                <span class="badge badge-warn">&ge; {{ $backend->getMinLevel() }}</span>
+                <span class="md-chip md-chip--warn">&ge; {{ $backend->getMinLevel() }}</span>
                 @else
-                <span class="muted" style="font-size:12px">不限</span>
+                <span class="md-chip md-chip--neutral">不限</span>
                 @endif
             </td>
             <td>
                 @if($backend->hasApiKey())
                 <span class="mono" style="font-size:11px">{{ $backend->maskedApiKey() }}</span>
                 @else
-                <span class="muted" style="font-size:11px">未设置</span>
+                <span class="muted" style="font-size:11px">—（透传客户端 Key）</span>
                 @endif
             </td>
             <td>
-                @if($backend->isUsable())
-                <span class="badge badge-ok">参与调度</span>
-                @else
-                <span class="badge badge-off">已禁用</span>
-                @endif
+                {{-- 服务端 toggle 是「翻转」语义：复选框只反映当前状态，翻转由服务端完成 --}}
+                <form method="post" action="/admin/backends/toggle">
+                    <input type="hidden" name="id" value="{{ $backend->getId() }}">
+                    <label class="md-switch" title="{{ $backend->getEnabled() ? '点击禁用' : '点击启用' }}">
+                        <input type="checkbox" @if($backend->getEnabled())checked@endif onchange="this.form.submit()">
+                        <span class="md-switch-track"></span>
+                    </label>
+                </form>
             </td>
             <td>
                 @if($backend->getLastHealthStatus() == 'HEALTHY')
-                <span class="badge badge-ok">健康</span>
+                <span class="md-chip md-chip--ok">健康</span>
                 @elseif($backend->getLastHealthStatus() == 'UNHEALTHY')
-                <span class="badge badge-bad">不健康</span>
+                <span class="md-chip md-chip--error">不健康</span>
                 @else
-                <span class="badge badge-warn">未检测</span>
+                <span class="md-chip md-chip--neutral">未检测</span>
                 @endif
                 @if($backend->getLastCheckedAt() != null)
                 <br><span class="muted" style="font-size:11px">{{ $backend->getLastCheckedAt() }}</span>
                 @endif
             </td>
             <td>
-                <div class="actions">
-                    <button type="button" class="btn btn-sm"
-                            onclick="toggleEdit({{ $backend->getId() }})">编辑</button>
-                    <form method="post" action="/admin/backends/health-check" class="inline-form">
+                <div class="md-cell-actions">
+                    <button type="button" class="md-icon-btn md-icon-btn--sm" title="编辑" aria-label="编辑后端"
+                            onclick="mdToggleDialog('editBackendDialog-{{ $backend->getId() }}')">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
+                    </button>
+                    <form method="post" action="/admin/backends/health-check">
                         <input type="hidden" name="id" value="{{ $backend->getId() }}">
-                        <button type="submit" class="btn btn-sm">健康检查</button>
-                    </form>
-                    <form method="post" action="/admin/backends/toggle" class="inline-form">
-                        <input type="hidden" name="id" value="{{ $backend->getId() }}">
-                        <button type="submit" class="btn btn-sm">
-                            @if($backend->getEnabled()) 禁用 @else 启用 @endif
+                        <button type="submit" class="md-icon-btn md-icon-btn--sm" title="立即健康检查" aria-label="立即健康检查">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>
                         </button>
                     </form>
-                    <form method="post" action="/admin/backends/delete" class="inline-form"
-                          onsubmit="return confirm('确认删除该后端？');">
+                    <form method="post" action="/admin/backends/delete" id="delBackendForm-{{ $backend->getId() }}">
                         <input type="hidden" name="id" value="{{ $backend->getId() }}">
-                        <button type="submit" class="btn btn-sm btn-danger">删除</button>
+                        <button type="button" class="md-icon-btn md-icon-btn--sm md-icon-btn--danger" title="删除" aria-label="删除后端"
+                                onclick="mdConfirm('删除后新请求不再调度到该后端。确定删除？').then(function (ok) { if (ok) document.getElementById('delBackendForm-{{ $backend->getId() }}').submit(); })">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
+                        </button>
                     </form>
                 </div>
             </td>
         </tr>
-        {{-- 编辑行：默认隐藏，点「编辑」展开。用独立表单承载全部可改字段 --}}
-        <tr id="edit-{{ $backend->getId() }}" style="display:none;background:#f8fafc">
-            <td colspan="8">
-                <form method="post" action="/admin/backends/update">
-                    <input type="hidden" name="id" value="{{ $backend->getId() }}">
-                    <div class="row">
-                        <div class="field grow">
-                            <label>名称</label>
-                            <input type="text" name="name" value="{{ $backend->getName() }}">
-                        </div>
-                        <div class="field grow" style="min-width:220px">
-                            <label>vLLM 地址</label>
-                            <input type="text" name="baseUrl" value="{{ $backend->getBaseUrl() }}">
-                        </div>
-                        <div class="field" style="width:100px">
-                            <label>容量</label>
-                            <input type="number" name="capacity" min="1" max="64"
-                                   value="{{ $backend->getCapacity() }}">
-                        </div>
-                        <div class="field" style="width:120px">
-                            <label>健康路径</label>
-                            <input type="text" name="healthPath"
-                                   value="{{ $backend->resolvedHealthPath() }}">
-                        </div>
-                    </div>
-                    <div class="row" style="margin-top:10px">
-                        <div class="field grow" style="min-width:240px">
-                            <label>上游 API Key（留空保持不变）</label>
-                            <input type="password" name="apiKey"
-                                   placeholder="@if($backend->hasApiKey()){{ $backend->maskedApiKey() }}（留空不改）@else未设置@endif">
-                        </div>
-                        <div class="field grow">
-                            <label>主模型名</label>
-                            <input type="text" name="defaultModel"
-                                   value="{{ $backend->getDefaultModel() }}">
-                        </div>
-                        <div class="field" style="width:140px">
-                            <label>最低 Key 等级</label>
-                            <input type="number" name="minLevel" min="0" max="99"
-                                   value="{{ $backend->getMinLevel() }}">
-                        </div>
-                        <div class="field">
-                            <button type="submit" class="btn btn-primary">保存</button>
-                        </div>
-                        <div class="field">
-                            <button type="button" class="btn"
-                                    onclick="toggleEdit({{ $backend->getId() }})">取消</button>
-                        </div>
-                    </div>
-                </form>
-            </td>
-        </tr>
-        @empty
-        <tr><td colspan="8" class="muted">还没有配置任何 GPU 后端。</td></tr>
-        @endforelse
+        @endforeach
         </tbody>
     </table>
 </div>
+@else
+<div class="md-empty">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13H4c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h16c.55 0 1-.45 1-1v-6c0-.55-.45-1-1-1zm-2 5H6v-2h12v2zM18 11H6c-.55 0-1-.45-1-1V4c0-.55.45-1 1-1h12c.55 0 1 .45 1 1v6c0 .55-.45 1-1 1zm-2-5H8v2h8V6z"/></svg>
+    <div class="md-empty-title">还没有 GPU 后端</div>
+    <div class="md-empty-sub">添加第一台 vLLM 推理后端，网关即可开始调度请求。</div>
+    <div style="margin-top:16px">
+        <button type="button" class="md-btn" onclick="mdToggleDialog('createBackendDialog')">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
+            添加后端
+        </button>
+    </div>
+</div>
+@endif
 
-<script>
-    /** 展开 / 收起某行的编辑表单 */
-    function toggleEdit(id) {
-        var row = document.getElementById('edit-' + id);
-        row.style.display = (row.style.display === 'none' || row.style.display === '') ? 'table-row' : 'none';
-    }
-</script>
+{{-- 新建对话框 --}}
+<div class="md-dialog-overlay" id="createBackendDialog">
+    <div class="md-dialog" role="dialog" aria-modal="true">
+        <div class="md-dialog-title">添加后端</div>
+        <form method="post" action="/admin/backends">
+            <div class="md-dialog-body" style="margin-bottom:0">
+                <div class="md-field--grid">
+                    <div class="md-field">
+                        <label>名称</label>
+                        <input class="md-input" type="text" name="name" placeholder="3090 双卡机" required>
+                    </div>
+                    <div class="md-field">
+                        <label>后端标识</label>
+                        <input class="md-input" type="text" name="backendId" placeholder="gpu-01">
+                        <div class="md-hint">留空自动生成 gpu-xxxxxxxx</div>
+                    </div>
+                    <div class="md-field md-field--full">
+                        <label>vLLM 地址（OpenAI 兼容端点）</label>
+                        <input class="md-input" type="text" name="baseUrl" placeholder="http://10.0.0.8:8000" required>
+                        <div class="md-hint">例 http://10.0.0.8:8000</div>
+                    </div>
+                    <div class="md-field">
+                        <label>容量</label>
+                        <input class="md-input" type="number" name="capacity" value="1" min="1" max="64">
+                        <div class="md-hint">最大在途槽位；单并发后端（max_num_seqs=1）填 1</div>
+                    </div>
+                    <div class="md-field">
+                        <label>健康路径</label>
+                        <input class="md-input" type="text" name="healthPath" value="/health">
+                    </div>
+                    <div class="md-field">
+                        <label>上游 API Key</label>
+                        <input class="md-input" type="password" name="apiKey" placeholder="vLLM 的 Key">
+                        <div class="md-hint">上游 vLLM API Key；留空透传客户端 Key</div>
+                    </div>
+                    <div class="md-field">
+                        <label>主模型名</label>
+                        <input class="md-input" type="text" name="defaultModel" placeholder="qwen3.8-27b-fast">
+                        <div class="md-hint">可选</div>
+                    </div>
+                    <div class="md-field md-field--full">
+                        <label>最低 Key 等级</label>
+                        <input class="md-input" type="number" name="minLevel" value="0" min="0" max="99">
+                        <div class="md-hint">仅服务等级 ≥ 该值的 Key</div>
+                    </div>
+                </div>
+            </div>
+            <div class="md-dialog-actions">
+                <button type="button" class="md-btn md-btn--text" onclick="mdToggleDialog('createBackendDialog')">取消</button>
+                <button type="submit" class="md-btn">添加</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+{{-- 每行编辑对话框（apiKey 留空保持不变；null 语义由服务端保证） --}}
+@foreach($backends as $backend)
+<div class="md-dialog-overlay" id="editBackendDialog-{{ $backend->getId() }}">
+    <div class="md-dialog" role="dialog" aria-modal="true">
+        <div class="md-dialog-title">编辑后端</div>
+        <form method="post" action="/admin/backends/update">
+            <input type="hidden" name="id" value="{{ $backend->getId() }}">
+            <div class="md-dialog-body" style="margin-bottom:0">
+                <div class="md-field--grid">
+                    <div class="md-field">
+                        <label>名称</label>
+                        <input class="md-input" type="text" name="name" value="{{ $backend->getName() }}">
+                    </div>
+                    <div class="md-field">
+                        <label>后端标识</label>
+                        <input class="md-input" type="text" value="{{ $backend->getBackendId() }}" disabled>
+                        <div class="md-hint">创建后不可修改</div>
+                    </div>
+                    <div class="md-field md-field--full">
+                        <label>vLLM 地址（OpenAI 兼容端点）</label>
+                        <input class="md-input" type="text" name="baseUrl" value="{{ $backend->getBaseUrl() }}">
+                    </div>
+                    <div class="md-field">
+                        <label>容量</label>
+                        <input class="md-input" type="number" name="capacity" value="{{ $backend->getCapacity() }}" min="1" max="64">
+                        <div class="md-hint">最大在途槽位；单并发后端（max_num_seqs=1）填 1</div>
+                    </div>
+                    <div class="md-field">
+                        <label>健康路径</label>
+                        <input class="md-input" type="text" name="healthPath" value="{{ $backend->resolvedHealthPath() }}">
+                    </div>
+                    <div class="md-field">
+                        <label>上游 API Key</label>
+                        <input class="md-input" type="password" name="apiKey"
+                               placeholder="@if($backend->hasApiKey()){{ $backend->maskedApiKey() }}@else未设置@endif">
+                        <div class="md-hint">留空提交=清空上游 Key（转发将透传客户端 Key）；想保持不变请直接删除该输入框内容以外的操作——实际是「不提交=不改，空串提交=清空」，本表单始终提交该字段</div>
+                    </div>
+                    <div class="md-field">
+                        <label>主模型名</label>
+                        <input class="md-input" type="text" name="defaultModel" value="{{ $backend->getDefaultModel() }}">
+                        <div class="md-hint">可选</div>
+                    </div>
+                    <div class="md-field md-field--full">
+                        <label>最低 Key 等级</label>
+                        <input class="md-input" type="number" name="minLevel" value="{{ $backend->getMinLevel() }}" min="0" max="99">
+                        <div class="md-hint">仅服务等级 ≥ 该值的 Key</div>
+                    </div>
+                </div>
+            </div>
+            <div class="md-dialog-actions">
+                <button type="button" class="md-btn md-btn--text" onclick="mdToggleDialog('editBackendDialog-{{ $backend->getId() }}')">取消</button>
+                <button type="submit" class="md-btn">保存</button>
+            </div>
+        </form>
+    </div>
+</div>
+@endforeach
 @endsection

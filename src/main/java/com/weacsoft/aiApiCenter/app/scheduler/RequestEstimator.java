@@ -24,7 +24,8 @@ public final class RequestEstimator {
      * 估算请求体的 token 规模。
      *
      * @param body 请求体原始字节（可为 null）
-     * @return 估算 token 数（输入 + max_tokens 上界提示），最小 1
+     * @return 估算 token 数（输入 + max_tokens 上界提示）；空 body 返回 0，
+     *         调用方（AdmissionScheduler）对 0 走「无估算」回退路径
      */
     public static int estimateTokens(byte[] body) {
         if (body == null || body.length == 0) {

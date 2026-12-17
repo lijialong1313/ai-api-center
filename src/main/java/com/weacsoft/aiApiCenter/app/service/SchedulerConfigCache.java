@@ -95,17 +95,17 @@ public class SchedulerConfigCache {
     /**
      * 权重失效：后台改过 {@code api_keys} 后调用。
      * <p>
-     * 同时清掉 jaravel Cache 里对应的键，避免其他实例读到旧值。
+     * 只清进程内缓存，<b>不</b>调 {@code Cache.flush()}：默认 store 同时存放
+     * JWT 黑名单（{@code jaravel.jwt.blacklist-store} 未配置时回退默认 store，
+     * 见 vendor {@code JwtAutoConfiguration}），全量清空会把所有已登出的
+     * 令牌黑名单一并抹掉——登出过的令牌重新变为可用，等于绕过登出。
+     * 权重键（{@code key_weight:*} / {@code key_concurrency:*}）在本系统只有写入、
+     * 没有读取方，清不清都对正确性无影响；跨实例一致性靠 {@code reload()} 的
+     * 10 秒 TTL 回源数据库达成，无需显式清理。
      */
-    public void invalidateWeights() {
+    public synchronized void invalidateWeights() {
         loadedAt = 0L;
         localWeights.clear();
-        try {
-            Cache.flush();
-        } catch (Exception e) {
-            // 缓存未装配或刷新失败都不影响正确性：本地缓存已清空，下次读取会回源
-            log.debug("[scheduler] 清理 Cache 失败（忽略）: {}", e.getMessage());
-        }
     }
 
     /** 是否需要回源 */
