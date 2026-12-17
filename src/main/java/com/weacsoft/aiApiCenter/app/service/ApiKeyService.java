@@ -42,7 +42,7 @@ public class ApiKeyService {
      * 新建一个 Key。
      *
      * @param label  可读名称
-     * @param weight 相对权重（&lt;=0 会被纠正为 1）
+     * @param weight 相对权重（0-9 钳制；0=无额外份额但仍可调度，停用由 enabled 独占）
      * @return 新建结果，{@code plaintext} 为明文
      */
     public CreatedKey create(String label, int weight) {
@@ -53,7 +53,7 @@ public class ApiKeyService {
      * 新建 Key（带等级）。
      *
      * @param label  名称
-     * @param weight 权重
+     * @param weight 权重（0-9 钳制，见 {@link UserAdminService#clampWeight}）
      * @param level  等级，数值越大等级越高；用于分级调度
      * @return 新建结果
      */
@@ -78,7 +78,8 @@ public class ApiKeyService {
         key.setKeyValue(plaintext);
         key.setKeyPrefix(plaintext.substring(0, Math.min(11, plaintext.length())));
         key.setLabel(label);
-        key.setWeight(weight <= 0 ? 1 : weight);
+        // 需求 8：Key 权重 0-9（0=无额外份额但仍可调度；停用由 enabled 独占）
+        key.setWeight(UserAdminService.clampWeight(weight));
         key.setLevel(Math.max(0, level));
         key.setConcurrency(Math.max(1, concurrency));
         key.setEnabled(true);
@@ -107,7 +108,7 @@ public class ApiKeyService {
      *
      * @param id      主键
      * @param label   名称，null=不改
-     * @param weight  权重，null=不改；&lt;=0 会被纠正为 1
+     * @param weight  权重，null=不改；0-9 钳制（0=无额外份额但仍可调度，停用由 enabled 独占）
      * @param enabled 启用状态，null=不改
      * @return 更新后的实体，不存在返回 null
      */
@@ -142,7 +143,8 @@ public class ApiKeyService {
             key.setLabel(label.isBlank() ? null : label.trim());
         }
         if (weight != null) {
-            key.setWeight(weight <= 0 ? 1 : weight);
+            // 需求 8：0-9 钳制；0 不再是停用（停用由 enabled 独占）
+            key.setWeight(UserAdminService.clampWeight(weight));
         }
         if (enabled != null) {
             key.setEnabled(enabled);

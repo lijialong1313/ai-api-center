@@ -6,6 +6,13 @@ import com.weacsoft.aiApiCenter.app.model.BackendPool;
 import com.weacsoft.aiApiCenter.app.service.ApiKeyService;
 import com.weacsoft.aiApiCenter.app.service.BackendPoolService;
 import com.weacsoft.aiApiCenter.app.service.AdminUserService;
+import com.weacsoft.aiApiCenter.app.service.AccessRequestService;
+import com.weacsoft.aiApiCenter.app.service.UserAdminService;
+import com.weacsoft.aiApiCenter.app.service.StatsService;
+import com.weacsoft.aiApiCenter.app.service.SettingService;
+import com.weacsoft.aiApiCenter.app.service.HealthCheckScheduler;
+import com.weacsoft.aiApiCenter.app.model.AccessRequest;
+import com.weacsoft.aiApiCenter.app.model.Setting;
 import com.weacsoft.aiApiCenter.app.service.SchedulerConfigCache;
 import com.weacsoft.jaravel.vendor.http.controller.request.Request;
 import com.weacsoft.jaravel.vendor.http.controller.response.Response;
@@ -32,17 +39,32 @@ public class AdminController {
     private final SchedulerConfigCache configCache;
     private final CurrentAdmin currentAdmin;
     private final AdminUserService adminUserService;
+    private final AccessRequestService accessRequestService;
+    private final UserAdminService userAdminService;
+    private final StatsService statsService;
+    private final SettingService settingService;
+    private final HealthCheckScheduler healthCheckScheduler;
 
     public AdminController(ApiKeyService apiKeyService,
                            BackendPoolService backendPoolService,
                            SchedulerConfigCache configCache,
                            CurrentAdmin currentAdmin,
-                           AdminUserService adminUserService) {
+                           AdminUserService adminUserService,
+                           AccessRequestService accessRequestService,
+                           UserAdminService userAdminService,
+                           StatsService statsService,
+                           SettingService settingService,
+                           HealthCheckScheduler healthCheckScheduler) {
         this.apiKeyService = apiKeyService;
         this.backendPoolService = backendPoolService;
         this.configCache = configCache;
         this.currentAdmin = currentAdmin;
         this.adminUserService = adminUserService;
+        this.accessRequestService = accessRequestService;
+        this.userAdminService = userAdminService;
+        this.statsService = statsService;
+        this.settingService = settingService;
+        this.healthCheckScheduler = healthCheckScheduler;
     }
 
     // ==================== 首页 ====================
@@ -422,6 +444,140 @@ public class AdminController {
                 "title", "无访问权限",
                 "user", currentAdmin.ofOrAnonymous(request)
         ));
+    }
+
+    // ==================== 访问申请审批（需求 2/5） ====================
+
+    /** 申请列表页（管理员审批）。 */
+    public Response requests(Request request) {
+        List<AccessRequest> pending = accessRequestService.listPending();
+        List<AccessRequest> all = accessRequestService.listAll();
+        return ResponseBuilder.view("admin.requests", ResponseBuilder.map(
+                "title", "访问申请",
+                "user", currentAdmin.ofOrAnonymous(request),
+                "pending", pending,
+                "all", all,
+                "models", accessRequestService.availableModels(),
+                "message", request.query("message"),
+                "active", "requests"
+        ));
+    }
+
+    /** 批准申请：生成 API Key 挂 owner。 */
+    public Response approveRequest(Request request) {
+        Long id = parseLong(request.input("id"));
+        if (id == null) {
+            return ResponseBuilder.error(400, "缺少 id");
+        }
+        AdminUser me = currentAdmin.of(request);
+        Long reviewerId = me != null ? me.getId() : null;
+        String note = request.input("reviewNote");
+        String plaintext = accessRequestService.approve(id, reviewerId, note);
+        if (plaintext == null) {
+            return ResponseBuilder.redirect("/admin/requests?message="
+                    + urlEncode("申请不存在或已处理"));
+        }
+        return ResponseBuilder.redirect("/admin/requests?message="
+                + urlEncode("已批准，新 Key：" + plaintext));
+    }
+
+    /** 驳回申请。 */
+    public Response rejectRequest(Request request) {
+        Long id = parseLong(request.input("id"));
+        if (id == null) {
+            return ResponseBuilder.error(400, "缺少 id");
+        }
+        AdminUser me = currentAdmin.of(request);
+        Long reviewerId = me != null ? me.getId() : null;
+        String note = request.input("reviewNote");
+        boolean ok = accessRequestService.reject(id, reviewerId, note);
+        String msg = ok ? "已驳回" : "申请不存在或已处理";
+        return ResponseBuilder.redirect("/admin/requests?message=" + urlEncode(msg));
+    }
+
+    // ==================== 用户与权重（需求 5/8） ====================
+
+    /** 用户列表 + 各用户名下 Key + 有效权重。 */
+    public Response users(Request request) {
+        List<UserAdminService.UserBrief> briefs = userAdminService.listUserBriefs();
+        return ResponseBuilder.view("admin.users-manage", ResponseBuilder.map(
+                "title", "用户与权重",
+                "user", currentAdmin.ofOrAnonymous(request),
+                "users", briefs,
+                "userTotal", briefs.size(),
+                "message", request.query("message"),
+                "active", "users-manage"
+        ));
+    }
+
+    /** 调整用户权重（0-9）。 */
+    public Response updateUserWeight(Request request) {
+        Long id = parseLong(request.input("id"));
+        Integer weight = parseIntOrNull(request.input("weight"));
+        if (id == null) {
+            return ResponseBuilder.error(400, "缺少 id");
+        }
+        if (weight != null) {
+            weight = UserAdminService.clampWeight(weight);
+        }
+        userAdminService.updateUserWeight(id, weight);
+        return ResponseBuilder.redirect("/admin/users-manage?message=" + urlEncode("权重已更新"));
+    }
+
+    // ==================== 用量统计（需求 6/7） ====================
+
+    /** 统计页：7 天窗口聚合。 */
+    public Response stats(Request request) {
+        StatsService.Stats s = statsService.stats();
+        return ResponseBuilder.view("admin.stats", ResponseBuilder.map(
+                "title", "用量统计",
+                "user", currentAdmin.ofOrAnonymous(request),
+                "stats", s,
+                "windowDays", com.weacsoft.aiApiCenter.app.service.RequestLogService.STATS_WINDOW_DAYS,
+                "retentionDays", com.weacsoft.aiApiCenter.app.service.RequestLogService.RETENTION_DAYS,
+                "message", request.query("message"),
+                "active", "stats"
+        ));
+    }
+
+    /** 手动清理过期日志（14 天前）。 */
+    public Response purgeStats(Request request) {
+        int deleted = statsService.purgeNow();
+        return ResponseBuilder.redirect("/admin/stats?message="
+                + urlEncode("已清理 " + deleted + " 条超过 " + com.weacsoft.aiApiCenter.app.service.RequestLogService.RETENTION_DAYS + " 天的日志"));
+    }
+
+    // ==================== 系统设置（需求 3/4） ====================
+
+    /** 设置页。 */
+    public Response settings(Request request) {
+        List<Setting> all = settingService.list();
+        return ResponseBuilder.view("admin.settings", ResponseBuilder.map(
+                "title", "系统设置",
+                "user", currentAdmin.ofOrAnonymous(request),
+                "settings", all,
+                "failThreshold", settingService.gpuFailThreshold(),
+                "healthInterval", settingService.gpuHealthIntervalSeconds(),
+                "message", request.query("message"),
+                "active", "settings"
+        ));
+    }
+
+    /** 写入设置（upsert）。 */
+    public Response saveSetting(Request request) {
+        String key = request.input("key");
+        String value = request.input("value");
+        if (key == null || key.isBlank()) {
+            return ResponseBuilder.error(400, "缺少 key");
+        }
+        settingService.put(key, value == null ? "" : value, null, null);
+        return ResponseBuilder.redirect("/admin/settings?message=" + urlEncode("设置已保存"));
+    }
+
+    /** 手动触发一次健康巡检。 */
+    public Response runHealthCheck(Request request) {
+        healthCheckScheduler.probeAll();
+        return ResponseBuilder.redirect("/admin/settings?message=" + urlEncode("已触发一次健康巡检"));
     }
 
     // ==================== 工具方法 ====================

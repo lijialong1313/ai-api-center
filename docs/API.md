@@ -24,7 +24,7 @@
 
 - **会话并发控制**：按 API Key 配置同一 `x-session-id` 会话的在途请求上限（默认 1，即严格串行）。
 - **后端槽位控制**：每个 vLLM 后端配置容量（`capacity`），同一时刻 in-flight 请求数不超过容量。
-- **按权重分配份额**：多个 API Key 按权重比例获得服务机会（加权公平）。
+- **按权重分配份额**：多个 API Key 按权重比例获得服务机会（加权公平）。权重为**双层**：有效权重 = 用户权重 + Key 权重（各 0-9，见 5.4）。
 - **忙时排队**：会话路径忙时返回 `503 + Retry-After`，客户端按指示重试；无会话路径槽位满返回 `429` 快速失败。
 
 服务端不维护常驻队列与排队位置——排队由客户端重试行为承载，每次重试重新走一遍准入判定。
@@ -103,7 +103,7 @@ mvn clean package -DskipTests
 java -jar target/ai-api-center.jar
 ```
 
-首次启动自动建表（`admin_users` / `api_keys` / `backend_pools` / `jobs` / `failed_jobs`），SQLite 数据文件默认位于 `data/ai-api-center.db`。
+首次启动自动建表（`admin_users` / `api_keys` / `backend_pools` / `jobs` / `failed_jobs` / `settings` / `access_requests` / `request_logs`），SQLite 数据文件默认位于 `data/ai-api-center.db`。
 
 | 地址 | 说明 |
 |---|---|
@@ -326,7 +326,7 @@ curl http://127.0.0.1:8090/v1/models \
 | 状态码 | 触发条件 | 响应头 | 响应体 message | 客户端行为 |
 |---|---|---|---|---|
 | **401** | 缺少 `Authorization` 头；或 Key 无效/已停用 | — | `缺少 Authorization: Bearer <api-key>` 或 `API Key 无效或已停用` | 检查 Key 是否正确、是否被停用 |
-| **403** | Key 已停用或权重为 0（终态） | — | `该 API Key 已停用或权重为 0` | 不重试，联系管理员 |
+| **403** | Key 已停用（终态；双层权重下 `weight=0` 不再触发 403，仅影响份额） | — | `该 API Key 已停用或权重为 0` | 不重试，联系管理员 |
 | **429** | 匿名请求（无 `x-session-id`）且后端槽位已满或等级不足 | `X-Queue-Reason` | `所有后端繁忙，请稍后重试` | 自行决定退避节奏，无 Retry-After |
 | **503** | 携带 `x-session-id` 的请求忙时 | `Retry-After`（秒）、`X-Queue-Reason` | `排队中，请按 Retry-After 重试` | 按 Retry-After 秒数重试 |
 | **502** | 转发到后端失败（构造请求失败或上游不可达） | — | `构造转发请求失败` 或 `转发到后端失败：<backendId>` | 稍后重试或检查后端 |
@@ -432,14 +432,17 @@ def call_gateway(url, headers, body, max_retries=30):
 - 每个后端有 `min_level`（0 表示不限制）。
 - 准入时只考虑 `min_level <= keyLevel` 的后端。所有有空槽的后端均因等级门槛不可用时，返回等级不足原因，不放行到不该给它使用的后端。
 
-### 5.4 按权重分配份额
+### 5.4 按权重分配份额（双层权重）
 
-`WeightedFairnessGate` 采用配额制，将权重理解为长期服务比例：
+**有效权重 = clamp(用户权重 + Key 权重)**，即 `UserAdminService.effectiveWeight(key)` = `clampWeight(key.weight + owner.weight)`，`clampWeight` 夹在 [0, 9]（`WEIGHT_MIN=0` / `WEIGHT_MAX=9`）。Key 归属用户（`owner_id`）时叠加该用户权重；无归属 Key 只用 Key 自身权重。用户侧任何页面不渲染权重，权重只在管理端「用户与权重」页调整。
 
-- 设已服务总数 `t`、本 Key 已服务 `s`、本 Key 权重 `w`、权重之和 `W`。
+`WeightedFairnessGate` 采用配额制，将有效权重理解为长期服务比例：
+
+- 设已服务总数 `t`、本 Key 已服务 `s`、本 Key 有效权重 `w`、有效权重之和 `W`。
 - `ideal = (t + 1) * w / W`；`s < ideal` → 放行，否则本轮不服务。
 - 统计窗口 60 秒，窗口到期后计数清零（使权重调整后的新比例不被旧数据延续，同时避免浮点精度下降）。
 - 高权重 Key 获得更高服务比例，低权重 Key 有保底执行机会。
+- **停用与权重解耦**：`enabled=false` 是唯一停用开关；`weight=0` 不再导致 Key 被拒（旧版 `weight<=0→1` 的纠正已移除），只影响份额比例。
 
 ### 5.5 后端选择规则
 
@@ -451,7 +454,7 @@ def call_gateway(url, headers, body, max_retries=30):
 
 - **不登记会话、不做会话串行、不参与权重配额**——只受槽位容量约束。
 - 有空槽 → 立即放行；槽位已满或等级不足 → 429 快速失败（**不带 Retry-After**）。
-- Key 已停用或权重为 0 → 403 终态。
+- Key 已停用（`enabled=false`）→ 403 终态。注意 `weight=0` 不再是终态条件（双层权重下 0 权重仅影响份额），调度器对「无可用 Key 记录」仍返回 403。
 - 请求不会向下游透传 `x-session-id`（请求里本就没有该头）。
 
 ### 5.7 排队时长估算与实测自校正
@@ -491,7 +494,20 @@ def call_gateway(url, headers, body, max_retries=30):
 - **登出**：`GET /admin/logout` → JWT 加入黑名单（立即失效）+ 清除 Cookie → 302 到 `/admin/login`。
 - **未配置 SSO 时**：`/admin/login` 渲染提示页「统一身份认证尚未配置（app.sso.client-id / client-secret），无法登录。」
 
-### 6.2 四个页面功能
+### 6.2 页面功能总览
+
+管理后台共 8 个页面，侧栏按「接入 → 调度 → 治理」顺序排列：
+
+| 页面 | 路径 | 用途 |
+|---|---|---|
+| 控制台 | `/admin` | 概览统计 + 快速开始三步 + 部署模式对照 |
+| API Key 管理 | `/admin/api-keys` | 新建/修改/启停/删除 Key，权重与等级 |
+| GPU 后端管理 | `/admin/backends` | vLLM 后端容量、健康检查、启停 |
+| 访问申请 | `/admin/requests` | 审批用户「选模型 + 填用途」的接入申请 |
+| 用户与权重 | `/admin/users-manage` | 全部账号列表 + 用户权重调整（0-9） |
+| 用量统计 | `/admin/stats` | 7 天窗口聚合 + 手动清理 |
+| 系统设置 | `/admin/settings` | 健康巡检阈值与间隔、手动触发巡检 |
+| 管理员管理 | `/admin/users` | 管理员账号的增删改与最后管理员守卫 |
 
 #### 控制台（/admin）
 
@@ -502,7 +518,7 @@ def call_gateway(url, headers, body, max_retries=30):
 - 列表展示全部 Key 及其名称、权重、等级、会话并发上限与启用状态，明文默认打码。
 - **新建 Key**：生成 `sk-ac-` 前缀的随机值（32 字节 URL-safe Base64），页面提供复制（明文仅显示一次）。
 - **重新生成 Key 明文**：保留名称、权重、等级、会话并发上限与启用状态，旧值立即失效。
-- **修改**：名称 / 权重（1-1000 份额）/ 等级（0-99）/ 会话并发上限（1-32）/ 启用状态。
+- **修改**：名称 / 权重（0-9，双层权重语义见 5.4）/ 等级（0-99）/ 会话并发上限（1-32）/ 启用状态。
 - **删除 Key**（物理删除）。
 - 权重或启停状态变更后立即使调度器缓存失效，下一次准入判定即读取到新配置。
 
@@ -510,10 +526,11 @@ def call_gateway(url, headers, body, max_retries=30):
 
 | 字段 | 范围 | 说明 |
 |---|---|---|
-| `weight` | 1-1000 | 相对权重，决定长期服务比例。`<=0` 会被纠正为 1 |
+| `weight` | 0-9 | Key 权重（`clampWeight` 夹在 [0,9]）。**停用由 `enabled` 独占**；`weight=0` 仅表示「无额外份额」，Key 仍可在有保底额度时被服务。有效权重 = clamp(用户权重 + Key 权重)，见 5.4 |
 | `level` | 0-99 | Key 等级，数值越大等级越高；用于分级调度（只能使用 `min_level <= level` 的后端） |
 | `concurrency` | 1-32 | 会话并发上限，默认 1（严格串行）。`<1` 会被纠正为 1 |
-| `enabled` | — | 启用/停用。停用后该 Key 的请求返回 403 |
+| `enabled` | — | 启用/停用。停用后该 Key 的请求返回 403（终态，不引导重试） |
+| `owner_id` | — | Key 归属用户（管理员审批访问申请时自动挂载；手工新建可不填） |
 
 #### GPU 后端管理（/admin/backends）
 
@@ -530,9 +547,42 @@ def call_gateway(url, headers, body, max_retries=30):
 |---|---|
 | `capacity` | 并发容量，应对齐 vLLM 的 `max_num_seqs`。默认 1 |
 | `health_path` | 健康检查路径，默认 `/health`；404 时回退 `/v1/models` |
-| `api_key` | 上游 API Key。客户端提交的是本系统颁发的 `sk-ac-*`，vLLM 不予识别；转发时替换为后端自身的 Key，头名默认 `Authorization`，值为 `Bearer` 形式。为空表示上游不鉴权 |
+| `auth_header` | 上游鉴权头名，默认 `Authorization`（可配，如某些网关用 `X-API-Key`）。值为 `Bearer <api_key>` 形式。**仅存库生效**：当前 create/update 服务层未开放该字段写入（`resolvedAuthHeader()` 空值恒回退 `Authorization`），管理界面亦无此输入框 |
+| `api_key` | 上游 API Key。客户端提交的是本系统颁发的 `sk-ac-*`，vLLM 不予识别；转发时替换为后端自身的 Key。为空表示上游不鉴权 |
 | `min_level` | 最低 Key 等级，0 表示不限制。Key 等级低于此值的请求不会被调度到该后端 |
 | `default_model` | 默认模型名（供参考，不影响转发——模型名由客户端请求体指定） |
+| `consecutive_failures` | 连续探测失败计数（达 `gpu.health.fail_threshold` 自动下线，恢复后清零） |
+| `last_health_status` | 最近探测结果：`UNKNOWN` / `HEALTHY` / `UNHEALTHY` |
+
+#### 访问申请（/admin/requests）
+
+用户通过认证系统登录并提交「选模型 + 填用途」的接入申请后，管理员在此审批：
+
+- **待审批表**：列出所有 `PENDING` 申请（用户、模型、用途、提交时间），每行提供「批准 / 驳回」按钮。
+- **批准**：自动为该用户生成一个 `sk-ac-*` Key（名称 `user-<userId>-<model>`、权重 1、等级 0、并发 1、`owner_id` 挂该用户），明文在结果横幅中**仅展示一次**。重复批准（申请不存在或非 PENDING）回显「申请不存在或已处理」。
+- **驳回**：写入 `REJECTED` 状态与审批备注，回显「已驳回」。
+- **全部申请表**：含已批准/已驳回/待审批三种状态（`APPROVED` / `REJECTED` / `PENDING`）与审批时间、备注。
+
+#### 用户与权重（/admin/users-manage）
+
+- 列表展示全部账号（学工号、姓名、学院、角色、状态、**权重**、最近登录）。
+- **权重调整**：每行内嵌数字输入框（0-9）+ 保存按钮，提交后 302 回显「权重已更新」。权重 0-9 钳制，超出范围按边界收敛。
+- **双层权重语义**：有效权重 = clamp(用户权重 + Key 权重)，夹在 [0, 9]（`WEIGHT_MIN=0`/`WEIGHT_MAX=9`，见 5.4）。`weight=0` 表示「无额外份额」而非停用——停用由 Key 的 `enabled` 开关独占。用户侧任何页面不渲染权重。
+- 该页面是**全部账号**（含 admin 与 user），与「管理员管理」页（`/admin/users`，仅管理员账号治理）分工不同。
+
+#### 用量统计（/admin/stats）
+
+- **7 天窗口聚合**（需求 6）：总请求、放行（`ADMITTED`）、不合法请求（`ILLEGAL_NO_SESSION`，缺 `x-session-id`）、排队置空（`QUEUE_ABANDONED`/abandoned 标记）、准入拒绝（`REJECTED`）、转发失败（`FORWARD_ERROR`）六类计数。埋点在 `OpenAiGatewayController` 落库（`RequestLogService.record`，写失败静默不阻断请求）。
+- **等待与执行时间**：平均/最大排队等待毫秒、平均/最大执行毫秒（仅放行记录）。
+- **数据保留与清理**（需求 7）：统计窗口 7 天，保留窗口 14 天；提供「立即清理过期日志」按钮（只清 `request_logs` 统计类数据，**绝不碰** `api_keys` / `admin_users` 主数据）。定时任务每小时自动清理一次。
+- **统计口径**（向管理员声明的启发式约定）：不合法请求 = 携带合法 Key 但缺 `x-session-id`；排队置空 = 503 后同会话窗口内无放行记录（服务端无法直接感知客户端放弃，属启发式推断）；等待时间 = 准入决策点到放行；执行时间 = 转发起点到响应体读完。
+
+#### 系统设置（/admin/settings）
+
+- **健康巡检阈值**（需求 3/4）：`gpu.health.fail_threshold`（连续失败达该次数自动下线后端，默认 3，最小 1）、`gpu.health.interval_seconds`（自动探测间隔，默认 60 秒，最小 5）。保存即写 `settings` 表（upsert）。巡检任务固定每 30 秒触发一次，内部按 Setting 间隔节流——改间隔无需重启。
+- **立即触发一次健康巡检**：手动跑一遍全部可调度后端的探测（与定时任务同逻辑）。
+- **全部设置项表**：列出 `settings` 表所有键值对（键、值、分组、说明）。
+- 后端连续失败自动下线：探测失败累计达阈值 → `enabled=false` 并记 `consecutive_failures`；探测恢复 → 自动重新启用并清零。
 
 #### 管理员管理（/admin/users）
 
@@ -628,6 +678,36 @@ GET /admin/me
 | POST | `/admin/users/toggle-role` | `id`（必填） | admin/user 切换 |
 | POST | `/admin/users/toggle-enabled` | `id`（必填） | 启用/停用 |
 | POST | `/admin/users/delete` | `id`（必填） | 删除（最后一个可用管理员不可删） |
+
+#### 访问申请审批
+
+| 方法 | 路径 | 表单字段 | 说明 |
+|---|---|---|---|
+| GET | `/admin/requests` | — | 申请列表页（待审批 + 全部） |
+| POST | `/admin/requests/approve` | `id`（必填）、`reviewNote`（可空） | 批准：生成 Key 挂 owner，明文经 `?message=` 回显一次 |
+| POST | `/admin/requests/reject` | `id`（必填）、`reviewNote`（可空） | 驳回：写 REJECTED 与备注 |
+
+#### 用户与权重
+
+| 方法 | 路径 | 表单字段 | 说明 |
+|---|---|---|---|
+| GET | `/admin/users-manage` | — | 全部账号列表 + 权重编辑 |
+| POST | `/admin/users-manage/weight` | `id`（必填）、`weight`（0-9） | 调整用户权重（钳制 0-9） |
+
+#### 用量统计
+
+| 方法 | 路径 | 表单字段 | 说明 |
+|---|---|---|---|
+| GET | `/admin/stats` | — | 7 天窗口聚合统计页 |
+| POST | `/admin/stats/purge` | — | 手动清理超过 14 天的日志 |
+
+#### 系统设置
+
+| 方法 | 路径 | 表单字段 | 说明 |
+|---|---|---|---|
+| GET | `/admin/settings` | — | 设置页（阈值/间隔表单 + 全部设置表） |
+| POST | `/admin/settings/save` | `key`（必填）、`value`（必填） | upsert 设置项 |
+| POST | `/admin/settings/health-check` | — | 立即触发一次健康巡检 |
 
 #### 登录相关（免认证）
 

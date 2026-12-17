@@ -54,6 +54,15 @@ public class AdminUser extends BaseModel<AdminUser, Long> implements Authenticat
     private String lastLoginAt;
 
     /**
+     * 用户级调度权重 0-9（需求 8）。
+     * <p>
+     * 与该用户名下 Key 的权重<b>相加</b>后参与公平调度（见 SchedulerConfigCache.weights）。
+     * 用户侧不可见任何权重（需求 8）。默认 1。
+     */
+    @Column(name = "weight")
+    private Integer weight;
+
+    /**
      * 创建时间。
      * <p>
      * 类型为 {@code String} 并配合 jaravel 的 {@code TimestampFill}：
@@ -165,6 +174,14 @@ public class AdminUser extends BaseModel<AdminUser, Long> implements Authenticat
 
     public String getLastLoginAt() { return lastLoginAt; }
     public void setLastLoginAt(String lastLoginAt) { this.lastLoginAt = lastLoginAt; }
+
+    public Integer getWeight() { return weight; }
+    public void setWeight(Integer weight) { this.weight = weight; }
+
+    /** 有效权重（null 视为 0；需求 8：0=无额外份额但仍可调度） */
+    public int effectiveWeight() {
+        return weight == null ? 0 : Math.max(0, weight);
+    }
 
     public String getCreatedAt() { return createdAt; }
     public void setCreatedAt(String createdAt) { this.createdAt = createdAt; }

@@ -71,6 +71,15 @@ public class ApiKey extends BaseModel<ApiKey, Long> {
     @Column(name = "concurrency")
     private Integer concurrency;
 
+    /**
+     * 归属用户主键（admin_users.id）。
+     * <p>
+     * 需求 5/8：管理员从用户看其申请的 Key；用户门户申请批准后把 Key 挂到申请人名下。
+     * 可空——历史 Key 与系统 Key 无归属。
+     */
+    @Column(name = "owner_id")
+    private Long ownerId;
+
     @Column(name = "created_at", fill = TimestampFill.CreatedTimeStringFill.class)
     private String createdAt;
 
@@ -178,6 +187,21 @@ public class ApiKey extends BaseModel<ApiKey, Long> {
 
     public Integer getWeight() { return weight; }
     public void setWeight(Integer weight) { this.weight = weight; }
+
+    public Long getOwnerId() { return ownerId; }
+    public void setOwnerId(Long ownerId) { this.ownerId = ownerId; }
+
+    /** 某用户名下的全部 Key（需求 5：管理员从用户看其 Key） */
+    public static List<ApiKey> byOwner(Long ownerId) {
+        if (ownerId == null) {
+            return List.of();
+        }
+        return ApiKey.self().newQuery()
+                .where("owner_id", ownerId)
+                .orderBy("id", gaarason.database.appointment.OrderBy.DESC)
+                .get()
+                .toObjectList();
+    }
 
     public Boolean getEnabled() { return enabled; }
     public void setEnabled(Boolean enabled) { this.enabled = enabled; }

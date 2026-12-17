@@ -5,6 +5,7 @@ import com.weacsoft.aiApiCenter.app.model.BackendPool;
 import com.weacsoft.aiApiCenter.app.scheduler.AdmissionScheduler;
 import com.weacsoft.aiApiCenter.app.scheduler.RequestEstimator;
 import com.weacsoft.aiApiCenter.app.service.ApiKeyService;
+import com.weacsoft.aiApiCenter.app.service.RequestLogService;
 import com.weacsoft.jaravel.vendor.http.controller.request.Request;
 import com.weacsoft.jaravel.vendor.http.controller.response.Response;
 import com.weacsoft.jaravel.vendor.http.controller.response.ResponseBuilder;
@@ -72,6 +73,7 @@ public class OpenAiGatewayController {
 
     private final ApiKeyService apiKeyService;
     private final AdmissionScheduler scheduler;
+    private final RequestLogService requestLogService;
 
     /**
      * 转发用 HTTP 客户端。
@@ -87,9 +89,11 @@ public class OpenAiGatewayController {
             .followRedirects(HttpClient.Redirect.NEVER)
             .build();
 
-    public OpenAiGatewayController(ApiKeyService apiKeyService, AdmissionScheduler scheduler) {
+    public OpenAiGatewayController(ApiKeyService apiKeyService, AdmissionScheduler scheduler,
+                                   RequestLogService requestLogService) {
         this.apiKeyService = apiKeyService;
         this.scheduler = scheduler;
+        this.requestLogService = requestLogService;
     }
 
     /**
@@ -117,6 +121,15 @@ public class OpenAiGatewayController {
             sessionId = null;
         }
         final boolean anonymous = sessionId == null;
+        // lambda 内引用需 effectively final：sessionId 上面被重新赋值过，这里固化一份。
+        final String finalSessionId = sessionId;
+
+        // 不合法请求埋点（需求 6）：携带合法 API Key 但缺 x-session-id 的会话型请求
+        // 仍按匿名网关语义放行；这里只记录 ILLEGAL 供管理员统计，不改变行为。
+        if (anonymous) {
+            requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
+                    null, "ILLEGAL_NO_SESSION", null, null, null, null, null);
+        }
 
         // ---------- 3. 请求规模估算（先于准入：拒绝时的 Retry-After 依赖它） ----------
         byte[] body = readBody(request);
@@ -124,11 +137,18 @@ public class OpenAiGatewayController {
 
         // ---------- 4. 准入 ----------
         String requestId = UUID.randomUUID().toString();
+        // 等待时间埋点起点：准入决策点（decide 调用前）。放行时与放行瞬间求差即「等待毫秒」（需求 6 口径）。
+        // lambda 内引用必须 effectively final：用数组承载，赋值一次后不再改。
+        final long[] decisionStartAt = { System.nanoTime() };
         // 带上 Key 等级：分级调度据此过滤后端；带上估算规模：排队时长估算据此计算
         AdmissionScheduler.Decision decision = anonymous
                 ? scheduler.decideAnonymous(requestId, apiKey.getKeyHash(), apiKey.getLevel(), estTokens)
                 : scheduler.decide(requestId, sessionId, apiKey.getKeyHash(), apiKey.getLevel(), estTokens);
         if (!decision.admitted()) {
+            // 准入拒绝埋点（需求 6）：Key 停用/权重 0 → 403 终态；其余 → 排队拒绝 503。
+            int httpStatus = decision.retryAfterSeconds().isEmpty() ? 403 : 503;
+            requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
+                    sessionId, "REJECTED", httpStatus, null, null, null, null);
             return anonymous ? rejected(decision) : busy(decision);
         }
 
@@ -174,6 +194,9 @@ public class OpenAiGatewayController {
             scheduler.release(requestId);
             log.warn("[gateway] 构造上游请求失败 backend={} url={}: {}",
                     backend.getBackendId(), targetUrl, e.getMessage());
+            long elapsed = Math.max(0L, (System.nanoTime() - decisionStartAt[0]) / 1_000_000L);
+            requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
+                    sessionId, "FORWARD_ERROR", 502, backend.getBackendId(), elapsed, 0L, null);
             return ResponseBuilder.error(502, "构造转发请求失败");
         }
 
@@ -188,13 +211,16 @@ public class OpenAiGatewayController {
             scheduler.release(requestId);
             log.warn("[gateway] 转发失败 backend={} url={}: {}",
                     backend.getBackendId(), targetUrl, e.getMessage());
+            long elapsed = Math.max(0L, (System.nanoTime() - decisionStartAt[0]) / 1_000_000L);
+            requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
+                    sessionId, "FORWARD_ERROR", 502, backend.getBackendId(), elapsed, 0L, null);
             return ResponseBuilder.error(502, "转发到后端失败：" + backend.getBackendId());
         }
 
-        int status = upstreamResponse.statusCode();
-        String contentType = upstreamResponse.headers().firstValue("Content-Type")
+        final int status = upstreamResponse.statusCode();
+        final String contentType = upstreamResponse.headers().firstValue("Content-Type")
                 .orElse("application/json");
-        boolean sse = contentType.contains("text/event-stream");
+        final boolean sse = contentType.contains("text/event-stream");
 
         log.debug("[gateway] {} -> {} ({}) status={} sse={}",
                 request.method(), targetUrl, backend.getBackendId(), status, sse);
@@ -257,6 +283,11 @@ public class OpenAiGatewayController {
                 // 但写失败时该值可能失真，仅用于估算排队，不影响正确性。
                 long elapsedMillis = Math.max(0L, (System.nanoTime() - startedAt) / 1_000_000L);
                 scheduler.release(requestId, elapsedMillis);
+                // 放行埋点（需求 6）：ADMITTED + 等待毫秒 + 执行毫秒。
+                long waitMillis = Math.max(0L, (System.nanoTime() - decisionStartAt[0]) / 1_000_000L);
+                requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
+                        finalSessionId, "ADMITTED", status, backend.getBackendId(),
+                        waitMillis, elapsedMillis, false);
             }
         });
 

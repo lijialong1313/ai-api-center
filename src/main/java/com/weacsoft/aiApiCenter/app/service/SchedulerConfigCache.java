@@ -1,5 +1,6 @@
 package com.weacsoft.aiApiCenter.app.service;
 
+import com.weacsoft.aiApiCenter.app.model.AdminUser;
 import com.weacsoft.aiApiCenter.app.model.ApiKey;
 import com.weacsoft.jaravel.vendor.cache.Cache;
 import org.slf4j.Logger;
@@ -113,22 +114,31 @@ public class SchedulerConfigCache {
         return localWeights.isEmpty() || (System.currentTimeMillis() - loadedAt) > LOCAL_TTL_MS;
     }
 
-    /** 回源数据库，刷新本地权重表与会话并发上限表并写入 Cache */
+    /**
+     * 回源数据库，刷新本地权重表与会话并发上限表并写入 Cache。
+     * <p>
+     * 需求 8 双层权重：effective = user.weight + key.weight（各 0-9 钳制）。
+     * weight=0 不再等于停用——停用由 {@code enabled} 独占；0 只表示「无额外份额」，
+     * 仍参与调度（份额为 0 时公平闸门自然不分配）。
+     */
     private void reload() {
         List<ApiKey> keys = ApiKey.schedulable();
         localWeights.clear();
         for (ApiKey key : keys) {
-            int weight = key.getWeight() == null ? 0 : key.getWeight();
-            if (weight <= 0) {
-                continue;
+            int kw = key.getWeight() == null ? 0 : key.getWeight();
+            int uw = 0;
+            if (key.getOwnerId() != null) {
+                AdminUser owner = AdminUser.findById(key.getOwnerId());
+                uw = owner != null ? owner.effectiveWeight() : 0;
             }
+            int effective = Math.max(0, Math.min(18, kw + uw));
             localWeights.put(key.getId(),
-                    new WeightEntry(key.getKeyHash(), weight, key.getConcurrency()));
-            putCacheWeight(key.getKeyHash(), weight);
+                    new WeightEntry(key.getKeyHash(), effective, key.getConcurrency()));
+            putCacheWeight(key.getKeyHash(), effective);
             putCacheConcurrency(key.getKeyHash(), key.getConcurrency());
         }
         loadedAt = System.currentTimeMillis();
-        log.debug("[scheduler] 权重表已刷新: {} 个可用 Key", localWeights.size());
+        log.debug("[scheduler] 权重表已刷新: {} 个可用 Key（双层权重 user+key）", localWeights.size());
     }
 
     /** 把单个权重写入 jaravel Cache（失败不影响调度） */

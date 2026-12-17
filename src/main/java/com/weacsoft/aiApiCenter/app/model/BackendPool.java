@@ -86,6 +86,16 @@ public class BackendPool extends BaseModel<BackendPool, Long> {
     @Column(name = "min_level")
     private Integer minLevel;
 
+    /**
+     * 连续健康检查失败计数（需求 4）。
+     * <p>
+     * 探测失败 +1，成功清零；达到 {@code Setting.gpu.health.fail_threshold}（默认 3）后
+     * 由 {@link com.weacsoft.jaravel.vendor.scheduling} 定时任务把 {@code enabled} 置 false
+     * 自动下线。恢复探测成功后清零并自动重新启用。
+     */
+    @Column(name = "consecutive_failures")
+    private Integer consecutiveFailures;
+
     @Column(name = "created_at", fill = TimestampFill.CreatedTimeStringFill.class)
     private String createdAt;
 
@@ -163,6 +173,9 @@ public class BackendPool extends BaseModel<BackendPool, Long> {
 
     public Integer getMinLevel() { return minLevel == null ? 0 : minLevel; }
     public void setMinLevel(Integer minLevel) { this.minLevel = minLevel; }
+
+    public Integer getConsecutiveFailures() { return consecutiveFailures == null ? 0 : consecutiveFailures; }
+    public void setConsecutiveFailures(Integer consecutiveFailures) { this.consecutiveFailures = consecutiveFailures; }
 
     /** 指定等级的 Key 是否允许使用本后端 */
     public boolean allowsLevel(int keyLevel) {

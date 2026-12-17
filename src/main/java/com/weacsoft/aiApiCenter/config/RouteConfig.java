@@ -122,6 +122,24 @@ public class RouteConfig {
                 protectedAdmin.post("/backends/toggle", adminController::toggleBackend);
                 protectedAdmin.post("/backends/delete", adminController::deleteBackend);
                 protectedAdmin.post("/backends/health-check", adminController::healthCheckBackend);
+
+                // 访问申请审批（需求 2/5）
+                protectedAdmin.get("/requests", adminController::requests);
+                protectedAdmin.post("/requests/approve", adminController::approveRequest);
+                protectedAdmin.post("/requests/reject", adminController::rejectRequest);
+
+                // 用户与权重（需求 5/8）
+                protectedAdmin.get("/users-manage", adminController::users);
+                protectedAdmin.post("/users-manage/weight", adminController::updateUserWeight);
+
+                // 用量统计（需求 6/7）
+                protectedAdmin.get("/stats", adminController::stats);
+                protectedAdmin.post("/stats/purge", adminController::purgeStats);
+
+                // 系统设置（需求 3/4）
+                protectedAdmin.get("/settings", adminController::settings);
+                protectedAdmin.post("/settings/save", adminController::saveSetting);
+                protectedAdmin.post("/settings/health-check", adminController::runHealthCheck);
             });
         });
 

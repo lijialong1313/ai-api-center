@@ -1,0 +1,126 @@
+package com.weacsoft.aiApiCenter.app.service;
+
+import com.weacsoft.jaravel.vendor.database.TimestampFill;
+import com.weacsoft.aiApiCenter.app.model.AccessRequest;
+import com.weacsoft.aiApiCenter.app.model.ApiKey;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+
+import java.security.SecureRandom;
+import java.util.Base64;
+import java.util.List;
+
+/**
+ * 访问申请审批服务（需求 2/5）。
+ * <p>
+ * 复用 admin_users（不建新用户表）：SSO 首登已由 UserProvisionService 自动开通 role=user。
+ * 流程：用户提交（选模型 + 填用途）→ 管理员批准 → 自动生成 API Key 挂 owner_id →
+ * 用户门户可见自己的 Key 与用途；驳回留 reviewNote。
+ */
+@Service
+public class AccessRequestService {
+
+    private static final Logger log = LoggerFactory.getLogger(AccessRequestService.class);
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    private final ApiKeyService apiKeyService;
+
+    public AccessRequestService(ApiKeyService apiKeyService) {
+        this.apiKeyService = apiKeyService;
+    }
+
+    /** 用户提交申请（同一用户同一模型只允许一条待审批，防重复提交） */
+    public synchronized AccessRequest submit(Long userId, String model, String purpose) {
+        if (userId == null || model == null || model.isBlank()) {
+            throw new IllegalArgumentException("user_id 与 model 必填");
+        }
+        List<AccessRequest> dup = AccessRequest.byUser(userId).stream()
+                .filter(r -> AccessRequest.STATUS_PENDING.equals(r.getStatus())
+                        && model.equals(r.getModel()))
+                .toList();
+        if (!dup.isEmpty()) {
+            throw new IllegalStateException("你已提交过该模型的申请，正在等待审批");
+        }
+        AccessRequest req = new AccessRequest();
+        req.setUserId(userId);
+        req.setModel(model.trim());
+        req.setPurpose(purpose == null ? "" : purpose.trim());
+        req.setStatus(AccessRequest.STATUS_PENDING);
+        req.setCreatedAt(TimestampFill.nowString());
+        AccessRequest saved = req.save();
+        log.info("[access-request] 用户 {} 提交申请: model={}", userId, model);
+        return saved;
+    }
+
+    /**
+     * 管理员批准：生成 API Key（weight=1, level=0, concurrency=1, owner=申请人）并挂到申请单。
+     *
+     * @return 新建的明文 Key；申请单不存在或已处理返回 null
+     */
+    public synchronized String approve(Long requestId, Long reviewerId, String reviewNote) {
+        AccessRequest req = AccessRequest.findById(requestId);
+        if (req == null || !AccessRequest.STATUS_PENDING.equals(req.getStatus())) {
+            return null;
+        }
+        ApiKeyService.CreatedKey created = apiKeyService.create(
+                "user-" + req.getUserId() + "-" + req.getModel(), 1, 0, 1);
+        // created.key() 已持久化，直接取其主键挂 owner
+        ApiKey key = created.key();
+        if (key != null) {
+            key.setOwnerId(req.getUserId());
+            key.save();
+        }
+        req.setStatus(AccessRequest.STATUS_APPROVED);
+        req.setApiKeyId(key != null ? key.getId() : null);
+        req.setReviewedBy(reviewerId);
+        req.setReviewedAt(TimestampFill.nowString());
+        req.setReviewNote(reviewNote);
+        req.save();
+        log.info("[access-request] 申请 {} 已批准: reviewer={} keyId={}",
+                requestId, reviewerId, key != null ? key.getId() : null);
+        return created.plaintext();
+    }
+
+    /** 管理员驳回：留 reviewNote */
+    public synchronized boolean reject(Long requestId, Long reviewerId, String reviewNote) {
+        AccessRequest req = AccessRequest.findById(requestId);
+        if (req == null || !AccessRequest.STATUS_PENDING.equals(req.getStatus())) {
+            return false;
+        }
+        req.setStatus(AccessRequest.STATUS_REJECTED);
+        req.setReviewedBy(reviewerId);
+        req.setReviewedAt(TimestampFill.nowString());
+        req.setReviewNote(reviewNote);
+        req.save();
+        log.info("[access-request] 申请 {} 已驳回: reviewer={} note={}",
+                requestId, reviewerId, reviewNote);
+        return true;
+    }
+
+    /** 全部申请（管理员列表） */
+    public List<AccessRequest> listAll() {
+        return AccessRequest.all();
+    }
+
+    /** 待审批队列 */
+    public List<AccessRequest> listPending() {
+        return AccessRequest.pending();
+    }
+
+    /** 某用户的申请（用户门户「我的申请」） */
+    public List<AccessRequest> listByUser(Long userId) {
+        return AccessRequest.byUser(userId);
+    }
+
+    /** 可选模型列表：从后端池收集 default_model + 现有 Key 的允许模型（v1 先聚合 default_model） */
+    public List<String> availableModels() {
+        List<com.weacsoft.aiApiCenter.app.model.BackendPool> pools =
+                com.weacsoft.aiApiCenter.app.model.BackendPool.schedulable();
+        return pools.stream()
+                .map(com.weacsoft.aiApiCenter.app.model.BackendPool::getDefaultModel)
+                .filter(m -> m != null && !m.isBlank())
+                .distinct()
+                .toList();
+    }
+}

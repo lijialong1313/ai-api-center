@@ -1,0 +1,162 @@
+package com.weacsoft.aiApiCenter.app.service;
+
+import com.weacsoft.aiApiCenter.app.model.AccessRequest;
+import com.weacsoft.aiApiCenter.app.model.AdminUser;
+import com.weacsoft.aiApiCenter.app.model.ApiKey;
+import com.weacsoft.aiApiCenter.app.model.RequestLog;
+import com.weacsoft.jaravel.vendor.database.TimestampFill;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 用量统计服务（需求 6/7）。
+ * <p>
+ * 7 天窗口聚合 request_logs（非法请求 / 排队置空 / 平均与最大等待 / 平均执行），
+ * 14 天窗口定时物理清理（只清统计类数据，绝不碰 api_keys / admin_users 主数据）。
+ * <p>
+ * 聚合全部在内存里做（request_logs 有 14 天清理上限，量级可控），不写 SQL 聚合方言——
+ * SQLite / MySQL 双模式行为一致。
+ */
+@Service
+public class StatsService {
+
+    private static final Logger log = LoggerFactory.getLogger(StatsService.class);
+
+    private final RequestLogService requestLogService;
+
+    public StatsService(RequestLogService requestLogService) {
+        this.requestLogService = requestLogService;
+    }
+
+    /**
+     * 7 天窗口统计（需求 6）。
+     *
+     * @return 聚合结果
+     */
+    public Stats stats() {
+        String cutoff = java.time.LocalDateTime.now()
+                .minusDays(RequestLogService.STATS_WINDOW_DAYS)
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+        List<RequestLog> logs = RequestLog.self().newQuery()
+                .where("created_at", ">=", cutoff)
+                .get()
+                .toObjectList();
+
+        long illegal = 0;          // 不合法请求（无 session-id 进排队）
+        long abandoned = 0;        // 排队置空（abandoned=true 或 503 后未放行）
+        long admitted = 0;         // 放行
+        long rejected = 0;         // 准入拒绝
+        long forwardError = 0;     // 转发失败
+        long waitSum = 0;          // 等待毫秒累计（仅放行记录）
+        long waitCount = 0;
+        long waitMax = 0;
+        long execSum = 0;          // 执行毫秒累计（仅放行记录）
+        long execCount = 0;
+        long execMax = 0;
+
+        for (RequestLog r : logs) {
+            String outcome = r.getOutcome();
+            if (RequestLog.OUTCOME_ILLEGAL_NO_SESSION.equals(outcome)) {
+                illegal++;
+            } else if (RequestLog.OUTCOME_ADMITTED.equals(outcome)) {
+                admitted++;
+                if (r.getWaitMillis() != null) {
+                    waitSum += r.getWaitMillis();
+                    waitCount++;
+                    waitMax = Math.max(waitMax, r.getWaitMillis());
+                }
+                if (r.getExecMillis() != null) {
+                    execSum += r.getExecMillis();
+                    execCount++;
+                    execMax = Math.max(execMax, r.getExecMillis());
+                }
+            } else if (RequestLog.OUTCOME_REJECTED.equals(outcome)) {
+                rejected++;
+            } else if (RequestLog.OUTCOME_FORWARD_ERROR.equals(outcome)) {
+                forwardError++;
+            }
+            if (Boolean.TRUE.equals(r.getAbandoned())) {
+                abandoned++;
+            }
+        }
+
+        long avgWait = waitCount == 0 ? 0 : waitSum / waitCount;
+        long avgExec = execCount == 0 ? 0 : execSum / execCount;
+        return new Stats(logs.size(), illegal, abandoned, admitted, rejected, forwardError,
+                avgWait, waitMax, avgExec, execMax);
+    }
+
+    /**
+     * 按用户聚合（需求 6：管理员看每个用户的用量）。
+     *
+     * @return userId → 简要用量
+     */
+    public Map<Long, UserUsage> byUser() {
+        String cutoff = java.time.LocalDateTime.now()
+                .minusDays(RequestLogService.STATS_WINDOW_DAYS)
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+        List<RequestLog> logs = RequestLog.self().newQuery()
+                .where("created_at", ">=", cutoff)
+                .get()
+                .toObjectList();
+        Map<Long, UserUsage> map = new LinkedHashMap<>();
+        for (RequestLog r : logs) {
+            Long uid = r.getOwnerId();
+            if (uid == null) {
+                continue;
+            }
+            UserUsage u = map.computeIfAbsent(uid, k -> new UserUsage());
+            u.total++;
+            if (RequestLog.OUTCOME_ADMITTED.equals(r.getOutcome())) {
+                u.admitted++;
+            } else if (RequestLog.OUTCOME_ILLEGAL_NO_SESSION.equals(r.getOutcome())) {
+                u.illegal++;
+            } else if (Boolean.TRUE.equals(r.getAbandoned())) {
+                u.abandoned++;
+            }
+        }
+        // 补用户名
+        for (Map.Entry<Long, UserUsage> e : map.entrySet()) {
+            AdminUser u = AdminUser.findById(e.getKey());
+            e.getValue().userName = u != null ? u.getName() : "(用户" + e.getKey() + ")";
+        }
+        return map;
+    }
+
+    /** 14 天清理（需求 7；定时任务调用） */
+    @Scheduled(fixedDelay = 3600_000L, initialDelay = 60_000L)
+    public void scheduledPurge() {
+        try {
+            requestLogService.purgeExpired();
+        } catch (Exception e) {
+            log.warn("[stats] 定时清理异常（忽略）: {}", e.getMessage());
+        }
+    }
+
+    /** 手动清理（管理员按钮） */
+    public int purgeNow() {
+        return requestLogService.purgeExpired();
+    }
+
+    /** 7 天聚合结果 */
+    public record Stats(long total, long illegal, long abandoned, long admitted, long rejected,
+                        long forwardError, long avgWaitMillis, long maxWaitMillis,
+                        long avgExecMillis, long maxExecMillis) {
+    }
+
+    /** 单用户用量 */
+    public static class UserUsage {
+        public String userName = "";
+        public long total;
+        public long admitted;
+        public long illegal;
+        public long abandoned;
+    }
+}
