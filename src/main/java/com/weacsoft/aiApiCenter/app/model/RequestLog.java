@@ -70,6 +70,20 @@ public class RequestLog extends BaseModel<RequestLog, Long> {
     @Column(name = "abandoned")
     private Boolean abandoned;
 
+    /**
+     * 输入 token 数（上游 usage.prompt_tokens）。
+     * <p>
+     * 非流式从响应 JSON 的 usage 字段解析；流式在转发前注入
+     * {@code stream_options.include_usage=true}，从最后一块 SSE 的 usage 解析。
+     * 未解析到（上游未返回 usage）时为 0。
+     */
+    @Column(name = "prompt_tokens")
+    private Integer promptTokens;
+
+    /** 输出 token 数（上游 usage.completion_tokens），语义同 {@link #promptTokens} */
+    @Column(name = "completion_tokens")
+    private Integer completionTokens;
+
     @Column(name = "created_at", fill = TimestampFill.CreatedTimeStringFill.class)
     private String createdAt;
 
@@ -110,6 +124,10 @@ public class RequestLog extends BaseModel<RequestLog, Long> {
     public void setExecMillis(Long execMillis) { this.execMillis = execMillis; }
     public Boolean getAbandoned() { return abandoned; }
     public void setAbandoned(Boolean abandoned) { this.abandoned = abandoned; }
+    public Integer getPromptTokens() { return promptTokens == null ? 0 : promptTokens; }
+    public void setPromptTokens(Integer promptTokens) { this.promptTokens = promptTokens; }
+    public Integer getCompletionTokens() { return completionTokens == null ? 0 : completionTokens; }
+    public void setCompletionTokens(Integer completionTokens) { this.completionTokens = completionTokens; }
     public String getCreatedAt() { return createdAt; }
     public void setCreatedAt(String createdAt) { this.createdAt = createdAt; }
     public String getUpdatedAt() { return updatedAt; }

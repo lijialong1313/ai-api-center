@@ -3,6 +3,7 @@ package com.weacsoft.aiApiCenter;
 import com.weacsoft.aiApiCenter.app.scheduler.AdmissionState;
 import com.weacsoft.aiApiCenter.app.service.ApiKeyService;
 import com.weacsoft.aiApiCenter.app.service.BackendPoolService;
+import com.weacsoft.aiApiCenter.app.service.ResponseCacheService;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -55,6 +56,12 @@ class OpenAiGatewayEndToEndTest {
     @Autowired
     private AdmissionState admissionState;
 
+    @Autowired
+    private ResponseCacheService responseCacheService;
+
+    @Autowired
+    private javax.sql.DataSource dataSource;
+
     @org.springframework.boot.test.web.server.LocalServerPort
     private int port;
 
@@ -74,6 +81,12 @@ class OpenAiGatewayEndToEndTest {
     @BeforeEach
     void startUpstream() throws Exception {
         admissionState.reset();
+        // 功能三引入进程内缓存单例：本类多个用例发送相同请求（如匿名 429 的
+        // 占槽请求与探测请求），不清缓存会被缓存回放绕过上游与准入埋点。
+        responseCacheService.clear();
+        // 测试库跨测试类共享：前一个测试类留下的后端/Key 记录会污染本类的后端选择
+        // 与容量计算。每用例启动前清空业务表，确保本类从干净状态开始。
+        cleanBusinessTables();
         upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         upstream.setExecutor(Executors.newFixedThreadPool(4));
         upstreamReturnsJson();
@@ -156,6 +169,7 @@ class OpenAiGatewayEndToEndTest {
     @AfterEach
     void stopUpstream() {
         admissionState.reset();
+        responseCacheService.clear();
         if (upstream != null) {
             upstream.stop(0);
         }
@@ -176,6 +190,31 @@ class OpenAiGatewayEndToEndTest {
             upstream.removeContext("/v1/chat/completions");
         } catch (IllegalArgumentException ignored) {
             // 该路径尚不存在
+        }
+    }
+
+    /**
+     * 清空业务表数据（保留 schema 与 migrations 表）。
+     * <p>
+     * 测试库跨测试类共享，前一个测试类留下的后端/Key 记录会污染本类的后端选择
+     * 与容量计算。每用例启动前调用，确保本类从干净状态开始。
+     */
+    private void cleanBusinessTables() {
+        // admin_users 不清：AdminBaseIntegrationTest 创建的 admin 账号被
+        // PortalIntegrationTest 等后续测试类依赖（测试顺序耦合），删了会破坏隔离。
+        String[] tables = {"api_keys", "backend_pools", "settings",
+                           "access_requests", "request_logs"};
+        try (java.sql.Connection conn = dataSource.getConnection();
+             java.sql.Statement stmt = conn.createStatement()) {
+            for (String table : tables) {
+                try {
+                    stmt.executeUpdate("DELETE FROM " + table);
+                } catch (Exception ignored) {
+                    // 表可能不存在（首次启动 schema 未建好），忽略
+                }
+            }
+        } catch (Exception ignored) {
+            // 连接失败不影响测试运行
         }
     }
 

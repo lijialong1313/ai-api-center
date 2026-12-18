@@ -51,6 +51,25 @@ public class RequestLogService {
     public void record(Long apiKeyId, Long ownerId, String keyHash, String sessionId,
                        String outcome, Integer httpStatus, String backendId,
                        Long waitMillis, Long execMillis, Boolean abandoned) {
+        record(apiKeyId, ownerId, keyHash, sessionId, outcome, httpStatus, backendId,
+                waitMillis, execMillis, abandoned, null, null);
+    }
+
+    /**
+     * 落一行请求日志（带 token 用量）。写失败静默。
+     * <p>
+     * token 用量来自上游响应的 {@code usage} 字段：非流式从响应 JSON 解析，
+     * 流式从最后一块 SSE 的 usage 解析（转发前注入
+     * {@code stream_options.include_usage=true}）。上游未返回 usage 时传 null，
+     * 落库按 0 处理（与列默认值一致）。
+     *
+     * @param promptTokens     输入 token 数（可空，空=0）
+     * @param completionTokens 输出 token 数（可空，空=0）
+     */
+    public void record(Long apiKeyId, Long ownerId, String keyHash, String sessionId,
+                       String outcome, Integer httpStatus, String backendId,
+                       Long waitMillis, Long execMillis, Boolean abandoned,
+                       Integer promptTokens, Integer completionTokens) {
         try {
             RequestLog entry = new RequestLog();
             entry.setApiKeyId(apiKeyId);
@@ -63,6 +82,8 @@ public class RequestLogService {
             entry.setWaitMillis(waitMillis);
             entry.setExecMillis(execMillis);
             entry.setAbandoned(abandoned);
+            entry.setPromptTokens(promptTokens == null ? 0 : promptTokens);
+            entry.setCompletionTokens(completionTokens == null ? 0 : completionTokens);
             entry.save();
         } catch (Exception e) {
             log.warn("[request-log] 落库失败（已静默，不影响请求）: outcome={} err={}", outcome, e.getMessage());

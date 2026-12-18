@@ -60,6 +60,8 @@ public class StatsService {
         long execSum = 0;          // 执行毫秒累计（仅放行记录）
         long execCount = 0;
         long execMax = 0;
+        long promptTokenSum = 0;   // 输入 token 累计（功能一：7 天总 token 消耗）
+        long completionTokenSum = 0; // 输出 token 累计
 
         for (RequestLog r : logs) {
             String outcome = r.getOutcome();
@@ -77,6 +79,9 @@ public class StatsService {
                     execCount++;
                     execMax = Math.max(execMax, r.getExecMillis());
                 }
+                // token 累计（功能一）：仅放行记录有真实 usage；拒绝/错误记录为 0
+                promptTokenSum += r.getPromptTokens();
+                completionTokenSum += r.getCompletionTokens();
             } else if (RequestLog.OUTCOME_REJECTED.equals(outcome)) {
                 rejected++;
             } else if (RequestLog.OUTCOME_FORWARD_ERROR.equals(outcome)) {
@@ -90,7 +95,7 @@ public class StatsService {
         long avgWait = waitCount == 0 ? 0 : waitSum / waitCount;
         long avgExec = execCount == 0 ? 0 : execSum / execCount;
         return new Stats(logs.size(), illegal, abandoned, admitted, rejected, forwardError,
-                avgWait, waitMax, avgExec, execMax);
+                avgWait, waitMax, avgExec, execMax, promptTokenSum, completionTokenSum);
     }
 
     /**
@@ -145,10 +150,21 @@ public class StatsService {
         return requestLogService.purgeExpired();
     }
 
-    /** 7 天聚合结果 */
+    /**
+     * 7 天聚合结果。
+     * <p>
+     * {@code promptTokenSum / completionTokenSum} 为功能一新增的 token 消耗聚合：
+     * 仅统计 ADMITTED 记录（拒绝/错误记录无真实 usage），二者之和即 7 天总 token 消耗。
+     */
     public record Stats(long total, long illegal, long abandoned, long admitted, long rejected,
                         long forwardError, long avgWaitMillis, long maxWaitMillis,
-                        long avgExecMillis, long maxExecMillis) {
+                        long avgExecMillis, long maxExecMillis,
+                        long promptTokenSum, long completionTokenSum) {
+
+        /** 7 天总 token 消耗（prompt + completion），供统计页展示 */
+        public long totalTokens() {
+            return promptTokenSum + completionTokenSum;
+        }
     }
 
     /** 单用户用量 */

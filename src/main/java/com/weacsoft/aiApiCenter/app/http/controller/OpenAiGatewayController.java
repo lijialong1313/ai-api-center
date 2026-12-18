@@ -3,12 +3,20 @@ package com.weacsoft.aiApiCenter.app.http.controller;
 import com.weacsoft.aiApiCenter.app.model.ApiKey;
 import com.weacsoft.aiApiCenter.app.model.BackendPool;
 import com.weacsoft.aiApiCenter.app.scheduler.AdmissionScheduler;
+import com.weacsoft.aiApiCenter.app.scheduler.AdmissionState;
 import com.weacsoft.aiApiCenter.app.scheduler.RequestEstimator;
 import com.weacsoft.aiApiCenter.app.service.ApiKeyService;
+import com.weacsoft.aiApiCenter.app.service.BackendPoolService;
+import com.weacsoft.aiApiCenter.app.service.ResponseCacheService;
+import com.weacsoft.aiApiCenter.app.service.RateLimitService;
 import com.weacsoft.aiApiCenter.app.service.RequestLogService;
+import com.weacsoft.aiApiCenter.app.service.TokenUsageParser;
 import com.weacsoft.jaravel.vendor.http.controller.request.Request;
 import com.weacsoft.jaravel.vendor.http.controller.response.Response;
 import com.weacsoft.jaravel.vendor.http.controller.response.ResponseBuilder;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Controller;
@@ -36,6 +44,7 @@ import java.util.UUID;
  *   <li>会话：读 {@code x-session-id}。携带时走会话串行准入（同会话并发 503 + Retry-After）；
  *       不携带时按普通 OpenAI 网关处理——立即放行，或槽位已满时 429 快速失败（§4.3）；</li>
  *   <li>准入：{@link AdmissionScheduler#decide} / {@link AdmissionScheduler#decideAnonymous}；</li>
+ *   <li>限速（功能二）：{@link RateLimitService#check} 每 Key RPM/TPM/日配额，超限 429；</li>
  *   <li>转发：请求体原样送给后端，响应逐块透传；</li>
  *   <li>释放：流式写出结束后释放槽位（§9.2 第 6 条）。</li>
  * </ol>
@@ -44,6 +53,14 @@ import java.util.UUID;
 public class OpenAiGatewayController {
 
     private static final Logger log = LoggerFactory.getLogger(OpenAiGatewayController.class);
+
+    /**
+     * JSON 解析器（功能一）：仅用于请求体 stream 字段判定与 stream_options 注入。
+     * <p>
+     * ObjectMapper 线程安全，全局共享一个实例。不用于响应解析——
+     * 响应 usage 提取走 {@link TokenUsageParser} 的正则，避免整份响应反序列化。
+     */
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     /** 转发超时：要大于「单次 Retry-After 上限 + 单次生成耗时」（客户端文档 §3.2） */
     private static final Duration FORWARD_TIMEOUT = Duration.ofMinutes(30);
@@ -63,6 +80,14 @@ public class OpenAiGatewayController {
      */
     private static final long STREAM_IDLE_TIMEOUT_SECONDS = 300;
 
+    /**
+     * 重试退避基础等待（毫秒）的默认值：配置缺失或非法时使用。
+     * <p>
+     * 第 i 次重试的等待为基础值 × 2^(i-1)：默认配置下第 1 次重试等 500ms、
+     * 第 2 次等 1000ms（指数退避）。
+     */
+    private static final long DEFAULT_RETRY_BACKOFF_MILLIS = 500L;
+
     /** 看门狗守护线程池：每个在途流一个线程，流结束即退出，不阻塞 JVM 关闭 */
     private final java.util.concurrent.ScheduledExecutorService streamWatchdog =
             java.util.concurrent.Executors.newScheduledThreadPool(2, r -> {
@@ -74,6 +99,18 @@ public class OpenAiGatewayController {
     private final ApiKeyService apiKeyService;
     private final AdmissionScheduler scheduler;
     private final RequestLogService requestLogService;
+    /** 每 Key 限速服务（功能二）：RPM/TPM/日配额，准入之后、转发之前检查 */
+    private final RateLimitService rateLimitService;
+    /** 精确响应缓存（功能三）：非流式 + temperature=0 的 chat/completions 命中直接回放 */
+    private final ResponseCacheService responseCacheService;
+    /** 重试选后端：启用且容量大于 0 的可调度后端列表（BackendPoolService#schedulable） */
+    private final BackendPoolService backendPoolService;
+    /** 重试选后端：各后端在途数（与准入选择一致的最少在途规则；只读，不改准入状态） */
+    private final AdmissionState admissionState;
+    /** 最大重试次数（{@code app.retry.max-attempts}，默认 2）：1 次原始转发 + N 次重试 */
+    private final int maxRetryAttempts;
+    /** 重试退避基础等待毫秒（{@code app.retry.base-backoff-millis}，默认 500）：第 i 次重试等 base × 2^(i-1) */
+    private final long retryBaseBackoffMillis;
 
     /**
      * 转发用 HTTP 客户端。
@@ -90,10 +127,25 @@ public class OpenAiGatewayController {
             .build();
 
     public OpenAiGatewayController(ApiKeyService apiKeyService, AdmissionScheduler scheduler,
-                                   RequestLogService requestLogService) {
+                                   RequestLogService requestLogService,
+                                   RateLimitService rateLimitService,
+                                   ResponseCacheService responseCacheService,
+                                   BackendPoolService backendPoolService,
+                                   AdmissionState admissionState,
+                                   @org.springframework.beans.factory.annotation.Value(
+                                           "${app.retry.max-attempts:2}") int maxRetryAttempts,
+                                   @org.springframework.beans.factory.annotation.Value(
+                                           "${app.retry.base-backoff-millis:500}") long retryBaseBackoffMillis) {
         this.apiKeyService = apiKeyService;
         this.scheduler = scheduler;
         this.requestLogService = requestLogService;
+        this.rateLimitService = rateLimitService;
+        this.responseCacheService = responseCacheService;
+        this.backendPoolService = backendPoolService;
+        this.admissionState = admissionState;
+        this.maxRetryAttempts = Math.max(0, maxRetryAttempts);
+        this.retryBaseBackoffMillis = retryBaseBackoffMillis > 0
+                ? retryBaseBackoffMillis : DEFAULT_RETRY_BACKOFF_MILLIS;
     }
 
     /**
@@ -132,8 +184,33 @@ public class OpenAiGatewayController {
         }
 
         // ---------- 3. 请求规模估算（先于准入：拒绝时的 Retry-After 依赖它） ----------
+        // token 记账（功能一）：流式请求在转发前注入 stream_options.include_usage=true，
+        // 使上游在最后一块 SSE 帧里附带 usage；注入后 body 变化，估算须基于注入后的 body。
         byte[] body = readBody(request);
+        final boolean sseRequested = detectSseRequest(request, body);
+        if (sseRequested) {
+            body = injectIncludeUsage(body);
+        }
         int estTokens = RequestEstimator.estimateTokens(body);
+
+        // ---------- 3.5 精确响应缓存（功能三）：鉴权之后、准入之前 ----------
+        // 命中条件：POST /v1/chat/completions + 非流式 + temperature=0（或缺失）。
+        // 命中直接回放缓存响应（X-Cache: HIT），不经过准入队列、不占槽位——
+        // temperature=0 输出可复现，缓存语义安全。
+        // 缓存键计算失败（非法 JSON）或条件不满足时 cacheKey=null，走正常链路。
+        final String cacheKey = computeCacheableKey(request, body);
+        if (cacheKey != null && responseCacheService.isEnabled()) {
+            byte[] cached = responseCacheService.get(cacheKey);
+            if (cached != null) {
+                log.debug("[gateway] 缓存命中 key={}（跳过准入与转发）", cacheKey);
+                ResponseBuilder.RawResponse raw = ResponseBuilder.raw()
+                        .status(200)
+                        .contentType("application/json")
+                        .header("X-Cache", "HIT");
+                raw.body(cached);
+                return raw;
+            }
+        }
 
         // ---------- 4. 准入 ----------
         String requestId = UUID.randomUUID().toString();
@@ -152,6 +229,18 @@ public class OpenAiGatewayController {
             return anonymous ? rejected(decision) : busy(decision);
         }
 
+        // ---------- 4.5 限速（功能二）：准入之后、转发之前，不占准入槽位 ----------
+        // RPM/TPM/日配额在此检查，任一超限返回 429 + Retry-After（响应体复用错误格式）。
+        // 此时准入已分配后端槽位，拒绝前必须释放——请求不会转发，不释放会空占槽位。
+        RateLimitService.RateLimitResult limitResult = rateLimitService.check(
+                apiKey.getId(), apiKey.getRpmLimit(), apiKey.getTpmLimit(), apiKey.getQuotaTokens());
+        if (!limitResult.allowed()) {
+            scheduler.release(requestId);
+            requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
+                    sessionId, "REJECTED", 429, null, null, null, null);
+            return rateLimited(limitResult);
+        }
+
         BackendPool backend = decision.backend();
         // 等待时间在此刻定格（需求 6 口径：准入决策点 → 放行）。必须早于转发——
         // 若在流式 finally（响应体读完）才算，waitMillis 会含全部执行时间，
@@ -163,62 +252,108 @@ public class OpenAiGatewayController {
             log.debug("[gateway] 更新 Key 使用时间失败（忽略）: {}", e.getMessage());
         }
 
-        // ---------- 5/6. 转发 + 流式透传 ----------
+        // ---------- 5/6. 转发 + 流式透传（失败自动重试） ----------
+        //
+        // 重试语义（硬约束）：
+        //   1. 不重新准入：本请求的会话名额与后端槽位在准入时已取得，重试只是换后端转发，
+        //      不再进入 AdmissionScheduler#decide——否则同会话的在途计数会被多算一次；
+        //   2. 最多重试 maxRetryAttempts 次（1 次原始 + N 次重试，默认 2 即最多转发 3 次），
+        //      指数退避：第 i 次重试等 retryBaseBackoffMillis × 2^(i-1)（默认 500ms、1000ms）；
+        //   3. 可重试失败：上游 5xx、连接类失败（拒绝 / 超时 / 中断）；
+        //      4xx 等客户端错误直接透传，不重试；
+        //   4. 流式：仅在向客户端写出第一个字节之前可重试——一旦开始写出，
+        //      客户端已收到部分内容，重试会导致重复（见流式分支的 wroteToClient 判定）；
+        //   5. 重试后端：排除上次失败的后端，在其余可用后端中选在途最少者
+        //      （selectRetryBackend），不重新检查准入槽位——槽位在准入时已占。
         String path = request.path();
         String query = request.getRequest() == null ? null : request.getRequest().getQueryString();
-        String targetUrl = trimTrailingSlash(backend.getBaseUrl()) + path
-                + (query == null || query.isBlank() ? "" : "?" + query);
+        final int keyLevel = apiKey.getLevel();
+        // 重试状态：currentBackend 为本轮要转发的后端（重试时切换）；attemptsUsed 为已用重试次数；
+        // lastFailureDetail 记录最近一次失败原因（仅用于最终 502 埋点日志）。
+        BackendPool currentBackend = backend;
+        int attemptsUsed = 0;
+        String lastFailureDetail = null;
+        HttpResponse<InputStream> upstreamResponse = null;
+        // 实测服务时长起点：每次转发前重置（退避等待不计入服务时长）。
+        // 数组承载以跨越流式 lambda 的 effectively-final 约束，finally 读取最终尝试的起点。
+        final long[] attemptStartedAt = { System.nanoTime() };
 
-        HttpRequest upstreamRequest;
-        try {
-            HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
-                    .uri(URI.create(targetUrl))
-                    .timeout(FORWARD_TIMEOUT)
-                    .header("Content-Type", contentTypeOf(request))
-                    .header("Accept", acceptOf(request))
-                    .method(methodOf(request),
-                            body.length == 0 ? HttpRequest.BodyPublishers.noBody()
-                                    : HttpRequest.BodyPublishers.ofByteArray(body));
-
-            // 会话头透传给上游：便于后端日志串联（仅请求确实携带时）
-            if (sessionId != null) {
-                requestBuilder.header("x-session-id", sessionId);
+        while (true) {
+            HttpRequest upstreamRequest;
+            try {
+                upstreamRequest = buildUpstreamRequest(request, currentBackend, body, sessionId, path, query);
+            } catch (Exception e) {
+                // 构造请求失败（URL 非法等）：确定性错误，不可重试——释放槽位直接 502
+                scheduler.release(requestId);
+                log.warn("[gateway] 构造上游请求失败 backend={}: {}",
+                        currentBackend.getBackendId(), e.getMessage());
+                long elapsed = Math.max(0L, (System.nanoTime() - decisionStartAt[0]) / 1_000_000L);
+                requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
+                        sessionId, "FORWARD_ERROR", 502, currentBackend.getBackendId(), elapsed, 0L, null);
+                return ResponseBuilder.error(502, "构造转发请求失败");
             }
 
-            // 上游鉴权：使用该后端自己的 Key。客户端提交的是中间件颁发的 sk-ac-*，
-            // vLLM 不予识别，直接转发客户端的 Authorization 会得到 401。
-            // 头名可配（默认 Authorization），值为 Bearer 形式。
-            if (backend.hasApiKey()) {
-                requestBuilder.header(backend.resolvedAuthHeader(),
-                        "Bearer " + backend.getApiKey());
+            attemptStartedAt[0] = System.nanoTime();
+            // 每次尝试前清空响应引用：避免残留上一次已关闭的失败响应被误当作有效响应
+            upstreamResponse = null;
+            try {
+                upstreamResponse = httpClient.send(upstreamRequest, HttpResponse.BodyHandlers.ofInputStream());
+                int sendStatus = upstreamResponse.statusCode();
+                if (sendStatus >= 500 && attemptsUsed < maxRetryAttempts) {
+                    // 上游 5xx：选重试后端（排除刚失败的后端）；无剩余可用后端则放弃重试（5xx 原样透传）
+                    BackendPool next = selectRetryBackend(currentBackend.getBackendId(), keyLevel);
+                    if (next == null) {
+                        log.warn("[gateway] 放弃重试（无剩余可用后端）: failedBackend={} status={}",
+                                currentBackend.getBackendId(), sendStatus);
+                        break;
+                    }
+                    logRetry(currentBackend, next, attemptsUsed + 1, "upstream HTTP " + sendStatus);
+                    if (!sleepBackoffMillis(attemptsUsed + 1)) {
+                        break;   // 退避期间被中断：放弃重试，当前 5xx 原样透传
+                    }
+                    closeQuietly(upstreamResponse.body());   // 释放失败连接，不带入重试
+                    currentBackend = next;
+                    attemptsUsed++;
+                    continue;
+                }
+                break;   // 成功或不可重试（4xx / 重试耗尽）：原样透传
+            } catch (java.io.IOException e) {
+                // 连接类失败（拒绝 / 超时 / 中断）：可重试
+                lastFailureDetail = e.getClass().getSimpleName() + ": " + e.getMessage();
+                if (attemptsUsed < maxRetryAttempts) {
+                    BackendPool next = selectRetryBackend(currentBackend.getBackendId(), keyLevel);
+                    if (next == null) {
+                        break;   // 无剩余后端：走下方 502 失败路径
+                    }
+                    logRetry(currentBackend, next, attemptsUsed + 1, lastFailureDetail);
+                    if (!sleepBackoffMillis(attemptsUsed + 1)) {
+                        break;
+                    }
+                    currentBackend = next;
+                    attemptsUsed++;
+                    continue;
+                }
+                break;   // 重试耗尽：走下方 502 失败路径
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                lastFailureDetail = "interrupted";
+                break;   // 线程被中断：放弃重试，走下方 502 失败路径
+            } catch (Exception e) {
+                // 非连接类异常（编程错误等）：不可重试，走下方 502 失败路径
+                lastFailureDetail = e.getClass().getSimpleName() + ": " + e.getMessage();
+                break;
             }
-
-            upstreamRequest = requestBuilder.build();
-        } catch (Exception e) {
-            scheduler.release(requestId);
-            log.warn("[gateway] 构造上游请求失败 backend={} url={}: {}",
-                    backend.getBackendId(), targetUrl, e.getMessage());
-            long elapsed = Math.max(0L, (System.nanoTime() - decisionStartAt[0]) / 1_000_000L);
-            requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
-                    sessionId, "FORWARD_ERROR", 502, backend.getBackendId(), elapsed, 0L, null);
-            return ResponseBuilder.error(502, "构造转发请求失败");
         }
 
-        // 实测服务时长起点：从向上游发出请求开始计时，到响应体读取结束。
-        // 失败路径（构造请求失败、转发异常）不计时，释放时传 0，避免污染延迟模型。
-        final long startedAt = System.nanoTime();
-
-        HttpResponse<InputStream> upstreamResponse;
-        try {
-            upstreamResponse = httpClient.send(upstreamRequest, HttpResponse.BodyHandlers.ofInputStream());
-        } catch (Exception e) {
+        if (upstreamResponse == null) {
+            // 连接类失败且无可用响应（重试耗尽或无剩余后端）：502，与既有语义一致
             scheduler.release(requestId);
-            log.warn("[gateway] 转发失败 backend={} url={}: {}",
-                    backend.getBackendId(), targetUrl, e.getMessage());
+            log.warn("[gateway] 转发失败 backend={}: {}",
+                    currentBackend.getBackendId(), lastFailureDetail);
             long elapsed = Math.max(0L, (System.nanoTime() - decisionStartAt[0]) / 1_000_000L);
             requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
-                    sessionId, "FORWARD_ERROR", 502, backend.getBackendId(), elapsed, 0L, null);
-            return ResponseBuilder.error(502, "转发到后端失败：" + backend.getBackendId());
+                    sessionId, "FORWARD_ERROR", 502, currentBackend.getBackendId(), elapsed, 0L, null);
+            return ResponseBuilder.error(502, "转发到后端失败：" + currentBackend.getBackendId());
         }
 
         final int status = upstreamResponse.statusCode();
@@ -226,17 +361,61 @@ public class OpenAiGatewayController {
                 .orElse("application/json");
         final boolean sse = contentType.contains("text/event-stream");
 
-        log.debug("[gateway] {} -> {} ({}) status={} sse={}",
-                request.method(), targetUrl, backend.getBackendId(), status, sse);
+        log.debug("[gateway] {} -> {} ({}) status={} sse={} attempts={}",
+                request.method(), currentBackend.getBackendId(), status, sse, attemptsUsed + 1);
 
-        // 流式响应：边读边写，逐块 flush（对应设计文档 §9.2 第 6 条）。
+        // ---------- 非流式响应：整体读取 → 解析 token → 落库 → 一次性写出 ----------
+        // 非流式响应体是一次性 JSON（含 Content-Length），读取到末尾即自然结束。
+        // token 记账（功能一）：从响应 JSON 的 usage 字段解析 prompt_tokens / completion_tokens，
+        // 随 ADMITTED 埋点一并落库。解析失败（上游未返回 usage）记 0，不影响放行。
+        // 非流式响应不走下面的流式透传路径，也不启动看门狗（无阻塞读流风险）。
+        if (!sse) {
+            final byte[] bodyBytes;
+            try (InputStream in = upstreamResponse.body()) {
+                bodyBytes = in.readAllBytes();
+            } catch (Exception e) {
+                log.warn("[gateway] 读取非流式响应失败 backend={}: {}", currentBackend.getBackendId(), e.getMessage());
+                long elapsed = Math.max(0L, (System.nanoTime() - attemptStartedAt[0]) / 1_000_000L);
+                scheduler.release(requestId, elapsed);
+                requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
+                        sessionId, "FORWARD_ERROR", 502, currentBackend.getBackendId(), elapsed, 0L, null);
+                return ResponseBuilder.error(502, "读取上游响应失败");
+            }
+            long elapsedMillis = Math.max(0L, (System.nanoTime() - attemptStartedAt[0]) / 1_000_000L);
+            TokenUsageParser.TokenUsage usage = TokenUsageParser.parseNonStreaming(
+                    new String(bodyBytes, java.nio.charset.StandardCharsets.UTF_8));
+            scheduler.release(requestId, elapsedMillis);
+            requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
+                    finalSessionId, "ADMITTED", status, currentBackend.getBackendId(),
+                    admittedWaitMillis, elapsedMillis, false,
+                    usage.promptTokens(), usage.completionTokens());
+            // token 用量回填（功能二）：TPM 窗口与日配额累计真实 token 数（功能一解析值）
+            rateLimitService.recordUsage(limitResult, apiKey.getId(), usage.total(), apiKey.getQuotaTokens());
+            // 响应写入缓存（功能三）：仅满足缓存条件（cacheKey 非 null）且 2xx 时缓存
+            if (cacheKey != null && status >= 200 && status < 300) {
+                responseCacheService.put(cacheKey, bodyBytes);
+            }
+            ResponseBuilder.RawResponse raw = ResponseBuilder.raw()
+                    .status(status)
+                    .contentType(contentType);
+            raw.body(bodyBytes);
+            return raw;
+        }
+
+        // ---------- 流式响应：边读边写，逐块 flush（对应设计文档 §9.2 第 6 条） ----------
         //
         // SSE 的结束判定以协议终结标记 data: [DONE] 为准，不以读取到流末尾为准：
         // HttpRequest.timeout 不中断 body InputStream 上的阻塞读取；HTTP/1.1 keep-alive
         // 下上游发送 [DONE] 后连接可能被复用而不返回 EOF。若仅依赖 EOF，转发线程会
         // 阻塞至超时，期间会话与槽位持续占用，同会话后续请求持续返回 503。
-        // 非流式响应（JSON，含 Content-Length）读取到末尾即自然结束。
         final boolean sseFinal = sse;
+        // 流式重试锚点：send 阶段确定的后端与初始响应；servedBackend 为最终实际服务的后端
+        // （重试时更新，供看门狗日志与释放埋点使用）。
+        final BackendPool streamBackend = currentBackend;
+        final HttpResponse<InputStream> initialStreamResponse = upstreamResponse;
+        final BackendPool[] servedBackend = { streamBackend };
+        // 重连用的转发请求体字节（body 因 stream_options 注入被重新赋值过，非 effectively final，固化一份）
+        final byte[] forwardBody = body;
         // 看门狗状态：最后收到字节的时间戳 + 底层流引用。
         // volatile 保证看门狗线程可见；close 可能并发触发，用 AtomicBoolean 防重入重复关闭。
         final java.util.concurrent.atomic.AtomicLong lastByteAt =
@@ -244,11 +423,14 @@ public class OpenAiGatewayController {
         final java.util.concurrent.atomic.AtomicBoolean watchdogFired =
                 new java.util.concurrent.atomic.AtomicBoolean(false);
         final InputStream[] streamHolder = new InputStream[1];
+        // token 记账载体（流式）：[0]=prompt_tokens，[1]=completion_tokens。
+        // 透传循环内写入，finally 落库时读取。数组承载以跨越 lambda 的 effectively-final 约束。
+        final int[] usageHolder = new int[2];
         java.util.concurrent.ScheduledFuture<?> watchdogFuture = streamWatchdog.scheduleAtFixedRate(() -> {
             long idleSeconds = (System.nanoTime() - lastByteAt.get()) / 1_000_000_000L;
             if (idleSeconds >= STREAM_IDLE_TIMEOUT_SECONDS && watchdogFired.compareAndSet(false, true)) {
                 log.warn("[gateway] 流空闲看门狗触发 backend={} idle={}s requestId={} —— 关闭上游流释放槽位",
-                        backend.getBackendId(), idleSeconds, requestId);
+                        servedBackend[0].getBackendId(), idleSeconds, requestId);
                 try {
                     if (streamHolder[0] != null) {
                         streamHolder[0].close();   // 令阻塞中的 in.read 抛 IOException
@@ -260,61 +442,149 @@ public class OpenAiGatewayController {
         }, STREAM_IDLE_TIMEOUT_SECONDS, STREAM_IDLE_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS);
 
         Response response = ResponseBuilder.stream(status, contentType, outputStream -> {
-            try (InputStream in = upstreamResponse.body()) {
-                streamHolder[0] = in;
-                byte[] buffer = new byte[4096];
-                int read;
-                // 跨 4096 边界扫描 [DONE]：终结标记可能被切开
-                String tail = "";
-                // 跨块保留未完成的 UTF-8 多字节序列：一个字符可能被 chunk 边界切开，
-                // 逐块独立 new String(...) 会把半字符替换成 U+FFFD，既污染透传字节
-                // 又让 [DONE] 探测漏判。pending 累积不完整尾字节，下块拼接后再解码。
-                byte[] pending = new byte[0];
-                while ((read = in.read(buffer)) != -1) {
-                    lastByteAt.set(System.nanoTime());   // 有字节到达，刷新空闲计时
-                    // 拼接上一块残留的半字符
-                    byte[] combined = pending;
-                    if (pending.length > 0) {
-                        combined = new byte[pending.length + read];
-                        System.arraycopy(pending, 0, combined, 0, pending.length);
-                        System.arraycopy(buffer, 0, combined, pending.length, read);
-                    } else {
-                        combined = java.util.Arrays.copyOf(buffer, read);
-                    }
-                    // 找出最长完整 UTF-8 边界：从尾部回看，最多回退 3 字节（UTF-8 最长 4 字节）
-                    int safeLen = utf8SafeBoundary(combined, combined.length);
-                    byte[] complete = java.util.Arrays.copyOf(combined, safeLen);
-                    pending = java.util.Arrays.copyOfRange(combined, safeLen, combined.length);
-                    outputStream.write(complete, 0, complete.length);
-                    outputStream.flush();
-                    if (sseFinal) {
-                        String probe = tail + new String(complete, 0, complete.length,
-                                java.nio.charset.StandardCharsets.UTF_8);
-                        if (probe.contains("data: [DONE]")) {
-                            break;   // 生成结束的协议标记已转发，不必等 EOF
+            // 流式重试状态机：wroteToClient 为首字节边界——一旦向客户端写出任何字节，
+            // 客户端已收到部分内容，此后失败不再重试（重试会导致重复内容）。
+            HttpResponse<InputStream> currentStream = initialStreamResponse;
+            BackendPool streamCurrentBackend = streamBackend;
+            boolean wroteToClient = false;
+            int streamRetries = 0;
+            boolean completed = false;
+            try {
+                while (!completed) {
+                    java.io.IOException streamFailure = null;
+                    try (InputStream in = currentStream.body()) {
+                        streamHolder[0] = in;
+                        byte[] buffer = new byte[4096];
+                        int read;
+                        // 跨 4096 边界扫描 [DONE]：终结标记可能被切开
+                        String tail = "";
+                        // 跨块保留未完成的 UTF-8 多字节序列：一个字符可能被 chunk 边界切开，
+                        // 逐块独立 new String(...) 会把半字符替换成 U+FFFD，既污染透传字节
+                        // 又让 [DONE] 探测漏判。pending 累积不完整尾字节，下块拼接后再解码。
+                        byte[] pending = new byte[0];
+                        // token 记账（功能一，流式）：逐块扫描 usage 字段，取最后一个非零值。
+                        // usage 只出现在注入 stream_options.include_usage=true 后的最后一块 SSE 帧，
+                        // 但逐块扫描可防御上游把 usage 放在任意位置的实现差异。
+                        int promptTokens = 0;
+                        int completionTokens = 0;
+                        while ((read = in.read(buffer)) != -1) {
+                            lastByteAt.set(System.nanoTime());   // 有字节到达，刷新空闲计时
+                            // 拼接上一块残留的半字符
+                            byte[] combined = pending;
+                            if (pending.length > 0) {
+                                combined = new byte[pending.length + read];
+                                System.arraycopy(pending, 0, combined, 0, pending.length);
+                                System.arraycopy(buffer, 0, combined, pending.length, read);
+                            } else {
+                                combined = java.util.Arrays.copyOf(buffer, read);
+                            }
+                            // 找出最长完整 UTF-8 边界：从尾部回看，最多回退 3 字节（UTF-8 最长 4 字节）
+                            int safeLen = utf8SafeBoundary(combined, combined.length);
+                            byte[] complete = java.util.Arrays.copyOf(combined, safeLen);
+                            pending = java.util.Arrays.copyOfRange(combined, safeLen, combined.length);
+                            outputStream.write(complete, 0, complete.length);
+                            outputStream.flush();
+                            wroteToClient = true;   // 首字节边界：客户端已收到内容，此后失败不再重试
+                            if (sseFinal) {
+                                String probe = tail + new String(complete, 0, complete.length,
+                                        java.nio.charset.StandardCharsets.UTF_8);
+                                // token 解析：本块含 usage 时更新累计值（取最后一个非零帧）
+                                TokenUsageParser.TokenUsage usage = TokenUsageParser.parseFrame(probe);
+                                if (usage.total() > 0) {
+                                    promptTokens = usage.promptTokens();
+                                    completionTokens = usage.completionTokens();
+                                }
+                                if (probe.contains("data: [DONE]")) {
+                                    break;   // 生成结束的协议标记已转发，不必等 EOF
+                                }
+                                tail = probe.length() > 16 ? probe.substring(probe.length() - 16) : probe;
+                            }
                         }
-                        tail = probe.length() > 16 ? probe.substring(probe.length() - 16) : probe;
+                        // 流末尾若仍有残留半字符（上游截断），尽力写出，不丢字节
+                        if (pending.length > 0) {
+                            outputStream.write(pending, 0, pending.length);
+                            outputStream.flush();
+                            wroteToClient = true;
+                        }
+                        // token 记账收尾（流式）：把解析到的用量写入累计变量，供 finally 落库
+                        final int finalPromptTokens = promptTokens;
+                        final int finalCompletionTokens = completionTokens;
+                        usageHolder[0] = finalPromptTokens;
+                        usageHolder[1] = finalCompletionTokens;
+                        completed = true;
+                    } catch (Exception e) {
+                        // 流失败（读异常 / 写失败 / 资源关闭异常）：记录后进入重试判定。
+                        // 归一为 IOException：writeTo 契约只声明受检 IOException，
+                        // 捕获到的任意异常都以其为因包装，保证可抛出。
+                        streamFailure = e instanceof java.io.IOException ioe
+                                ? ioe : new java.io.IOException(e.getMessage(), e);
                     }
-                }
-                // 流末尾若仍有残留半字符（上游截断），尽力写出，不丢字节
-                if (pending.length > 0) {
-                    outputStream.write(pending, 0, pending.length);
-                    outputStream.flush();
+                    if (completed) {
+                        break;   // 流正常结束（[DONE] / EOF）
+                    }
+                    // ---- 流失败：仅在客户端尚未收到任何字节且重试有余量时可重试 ----
+                    if (wroteToClient) {
+                        // 首字节已写出：客户端已收到部分内容，重试会造成重复内容。
+                        // 静默终止流（不抛异常）——适配层 StreamingServerResponse 会把
+                        // writeTo 抛出的 IOException 转成 servlet 错误、令连接异常终止，
+                        // 已 flush 的字节反而到不了客户端。正常返回让适配层 flush 收尾，
+                        // 客户端拿到已写出的部分流，流以异常终止（无 [DONE]）。
+                        log.warn("[gateway] 流首字节后失败，静默终止（不重试）: backend={} requestId={} reason={}",
+                                streamCurrentBackend.getBackendId(), requestId, streamFailure.getMessage());
+                        break;
+                    }
+                    if (streamRetries >= maxRetryAttempts) {
+                        throw streamFailure;   // 重试耗尽且未写客户端：抛出（响应未提交，Tomcat 可干净返回错误）
+                    }
+                    BackendPool next = selectRetryBackend(streamCurrentBackend.getBackendId(), keyLevel);
+                    if (next == null) {
+                        throw streamFailure;   // 无剩余可用后端：放弃重试（响应未提交，同上）
+                    }
+                    streamRetries++;
+                    log.info("[gateway] 流式首字节前失败重试: failedBackend={} retryAttempt={}/{} reason={} → retryBackend={}",
+                            streamCurrentBackend.getBackendId(), streamRetries, maxRetryAttempts,
+                            streamFailure.getMessage(), next.getBackendId());
+                    if (!sleepBackoffMillis(streamRetries)) {
+                        throw streamFailure;   // 退避期间被中断：放弃重试
+                    }
+                    streamCurrentBackend = next;
+                    servedBackend[0] = next;
+                    // 向重试后端建新连接；建连失败或重试后端也返回 5xx 时放弃（抛出原始流失败）
+                    HttpResponse<InputStream> retryResponse = null;
+                    try {
+                        HttpRequest retryRequest = buildUpstreamRequest(
+                                request, streamCurrentBackend, forwardBody, finalSessionId, path, query);
+                        retryResponse = httpClient.send(retryRequest, HttpResponse.BodyHandlers.ofInputStream());
+                    } catch (Exception connectEx) {
+                        log.info("[gateway] 流式重试建连失败: backend={} reason={}",
+                                streamCurrentBackend.getBackendId(), connectEx.getMessage());
+                    }
+                    if (retryResponse == null || retryResponse.statusCode() >= 500) {
+                        closeQuietly(retryResponse == null ? null : retryResponse.body());
+                        throw streamFailure;
+                    }
+                    currentStream = retryResponse;
                 }
             } finally {
                 watchdogFuture.cancel(false);   // 流正常结束（或异常退出），撤掉看门狗
-                // 释放点：终结标记转发完毕 / EOF / 写失败（客户端断开）/ 看门狗关流四种路径都会到这里。
+                // 释放点：终结标记转发完毕 / EOF / 写失败（客户端断开）/ 看门狗关流 /
+                // 首字节前重试耗尽五种路径都会到这里。
                 // 不能提前到「收到响应头」——那时 vLLM 仍在生成，提前释放会使并发上限失效。
                 // 实测时长一并上报（驱动延迟模型自校正）：读流异常路径 elapsed 依然有效，
                 // 但写失败时该值可能失真，仅用于估算排队，不影响正确性。
-                long elapsedMillis = Math.max(0L, (System.nanoTime() - startedAt) / 1_000_000L);
+                long elapsedMillis = Math.max(0L, (System.nanoTime() - attemptStartedAt[0]) / 1_000_000L);
                 scheduler.release(requestId, elapsedMillis);
-                // 放行埋点（需求 6）：ADMITTED + 等待毫秒 + 执行毫秒。
+                // 放行埋点（需求 6）：ADMITTED + 等待毫秒 + 执行毫秒 + token 用量。
                 // waitMillis 用准入时定格的 admittedWaitMillis（决策点→放行），
                 // 不在这里重算——否则会把转发执行时间也算进「等待」。
+                // 后端 ID 记最终实际服务的后端（含重试切换）。
                 requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
-                        finalSessionId, "ADMITTED", status, backend.getBackendId(),
-                        admittedWaitMillis, elapsedMillis, false);
+                        finalSessionId, "ADMITTED", status, servedBackend[0].getBackendId(),
+                        admittedWaitMillis, elapsedMillis, false,
+                        usageHolder[0], usageHolder[1]);
+                // token 用量回填（功能二 × 功能一）：TPM 窗口与日配额累计真实 token 数
+                rateLimitService.recordUsage(limitResult, apiKey.getId(),
+                        usageHolder[0] + usageHolder[1], apiKey.getQuotaTokens());
             }
         });
 
@@ -326,7 +596,253 @@ public class OpenAiGatewayController {
         return response;
     }
 
+    // ==================== 失败重试辅助 ====================
+
+    /**
+     * 为指定后端构造上游转发请求。
+     * <p>
+     * 重试时按候选后端逐一重建：各后端的 baseUrl 与上游 Key 可能不同。
+     * 头语义与单次转发路径一致：
+     * <ul>
+     *   <li>会话头透传（仅请求确实携带时）；</li>
+     *   <li>上游鉴权用该后端自己的 Key（客户端的 sk-ac-* 不被 vLLM 识别）；</li>
+     *   <li>HTTP/1.1 锁定（httpClient 构建时配置，见字段注释）。</li>
+     * </ul>
+     *
+     * @param request   jaravel 请求
+     * @param backend   目标后端
+     * @param body      请求体字节（已经 stream_options 注入）
+     * @param sessionId 会话 id（null 表示请求未携带，不透传）
+     * @param path      请求路径
+     * @param query     查询串（null / 空白表示无）
+     * @return 构造完成的上游请求
+     */
+    private HttpRequest buildUpstreamRequest(Request request, BackendPool backend, byte[] body,
+                                             String sessionId, String path, String query) {
+        String targetUrl = trimTrailingSlash(backend.getBaseUrl()) + path
+                + (query == null || query.isBlank() ? "" : "?" + query);
+        HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
+                .uri(URI.create(targetUrl))
+                .timeout(FORWARD_TIMEOUT)
+                .header("Content-Type", contentTypeOf(request))
+                .header("Accept", acceptOf(request))
+                .method(methodOf(request),
+                        body.length == 0 ? HttpRequest.BodyPublishers.noBody()
+                                : HttpRequest.BodyPublishers.ofByteArray(body));
+        // 会话头透传给上游：便于后端日志串联（仅请求确实携带时）
+        if (sessionId != null) {
+            requestBuilder.header("x-session-id", sessionId);
+        }
+        // 上游鉴权：使用该后端自己的 Key
+        if (backend.hasApiKey()) {
+            requestBuilder.header(backend.resolvedAuthHeader(),
+                    "Bearer " + backend.getApiKey());
+        }
+        return requestBuilder.build();
+    }
+
+    /**
+     * 选择重试后端：排除指定后端后，在其余可用后端中选在途最少者。
+     * <p>
+     * 选择规则与准入时的后端选择一致（{@code schedulable()} 按 id 升序、
+     * 在途最少者优先、平局取前者），但<b>不重新检查准入槽位</b>——本请求的
+     * 会话名额与后端槽位在准入时已取得，重试只是换后端转发，重新准入会把
+     * 同会话的在途计数多算一次。「可用」指启用且容量大于 0
+     * （{@link BackendPool#isUsable()}），Key 等级门槛仍然生效。
+     *
+     * @param excludeBackendId 刚失败的后端标识（排除；null 表示不排除）
+     * @param keyLevel         请求 Key 的等级
+     * @return 选中的重试后端；null 表示无剩余可用后端（调用方应放弃重试）
+     */
+    private BackendPool selectRetryBackend(String excludeBackendId, int keyLevel) {
+        return selectRetryBackendExcluding(
+                excludeBackendId == null ? java.util.Set.<String>of() : java.util.Set.of(excludeBackendId),
+                keyLevel);
+    }
+
+    /**
+     * 选择重试后端（排除一组后端）。语义同 {@link #selectRetryBackend(String, int)}。
+     *
+     * @param excludeBackendIds 需排除的后端标识集合
+     * @param keyLevel          请求 Key 的等级
+     * @return 选中的重试后端；null 表示无剩余可用后端
+     */
+    private BackendPool selectRetryBackendExcluding(java.util.Set<String> excludeBackendIds, int keyLevel) {
+        BackendPool best = null;
+        for (BackendPool candidate : backendPoolService.schedulable()) {
+            if (!candidate.isUsable() || !candidate.allowsLevel(keyLevel)) {
+                continue;
+            }
+            if (excludeBackendIds.contains(candidate.getBackendId())) {
+                continue;
+            }
+            if (best == null
+                    || admissionState.inflightOf(candidate.getBackendId())
+                       < admissionState.inflightOf(best.getBackendId())) {
+                best = candidate;
+            }
+        }
+        return best;
+    }
+
+    /** 重试 INFO 日志：记录原后端、重试序号与失败原因 */
+    private void logRetry(BackendPool failed, BackendPool next, int retryAttempt, String reason) {
+        log.info("[gateway] 转发失败重试: failedBackend={} retryAttempt={}/{} reason={} → retryBackend={}",
+                failed.getBackendId(), retryAttempt, maxRetryAttempts, reason, next.getBackendId());
+    }
+
+    /**
+     * 指数退避等待：第 i 次重试等待 {@code retryBaseBackoffMillis × 2^(i-1)}
+     * （默认配置：第 1 次 500ms、第 2 次 1000ms）。
+     *
+     * @param retryIndex 重试序号（从 1 起）
+     * @return true 表示等待完成；false 表示等待期间被中断
+     *         （线程中断位已恢复，调用方应放弃重试）
+     */
+    private boolean sleepBackoffMillis(int retryIndex) {
+        long millis = retryBaseBackoffMillis * (1L << Math.max(0, retryIndex - 1));
+        if (millis <= 0) {
+            return true;
+        }
+        try {
+            Thread.sleep(millis);
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    /** 静默关闭（重试放弃时释放上游连接；关闭异常忽略） */
+    private static void closeQuietly(java.io.Closeable closeable) {
+        if (closeable == null) {
+            return;
+        }
+        try {
+            closeable.close();
+        } catch (Exception ignore) {
+            // 忽略关闭异常
+        }
+    }
+
     // ==================== 工具方法 ====================
+
+    /**
+     * 判定请求是否期望流式（SSE）响应。
+     * <p>
+     * 两个判据，任一命中即为流式：
+     * <ol>
+     *   <li>请求体 JSON 的 {@code stream} 字段为 {@code true}（OpenAI 协议标准判据）；</li>
+     *   <li>请求头 {@code Accept} 含 {@code text/event-stream}。</li>
+     * </ol>
+     * 判据 1 需要 JSON 解析：仅在 body 含 {@code "stream"} 子串时才走完整解析，
+     * 避免对绝大多数非流式请求付出解析成本。解析失败（非法 JSON）返回 false，
+     * 按非流式处理——与现状一致，不因记账需求改变准入语义。
+     *
+     * @param request jaravel 请求
+     * @param body    原始请求体字节
+     * @return 是否流式请求
+     */
+    private boolean detectSseRequest(Request request, byte[] body) {
+        String accept = request.header("Accept");
+        if (accept != null && accept.contains("text/event-stream")) {
+            return true;
+        }
+        if (body == null || body.length == 0) {
+            return false;
+        }
+        String text = new String(body, java.nio.charset.StandardCharsets.UTF_8);
+        if (!text.contains("\"stream\"")) {
+            return false;
+        }
+        try {
+            JsonNode node = MAPPER.readTree(text);
+            JsonNode streamNode = node.get("stream");
+            return streamNode != null && streamNode.asBoolean(false);
+        } catch (Exception e) {
+            // 非法 JSON：按非流式处理（与现状一致），不因记账需求阻断请求
+            return false;
+        }
+    }
+
+    /**
+     * 判定请求是否可进精确响应缓存（功能三），并产出缓存键。
+     * <p>
+     * 三条件缺一不可：
+     * <ol>
+     *   <li>路径 {@code /v1/chat/completions}（缓存语义只对对话补全成立）；</li>
+     *   <li>非流式（复用 {@link #detectSseRequest}：body stream=true 或 Accept SSE 均判流式）；</li>
+     *   <li>{@code temperature == 0} 或缺失（缺失时后端默认 0，输出同样可复现）。</li>
+     * </ol>
+     * 满足则返回 SHA-256 键（{@link ResponseCacheService#computeKey}），否则返回 null。
+     *
+     * @param request jaravel 请求
+     * @param body    原始请求体字节
+     * @return 缓存键；不满足缓存条件或解析失败返回 null
+     */
+    private String computeCacheableKey(Request request, byte[] body) {
+        // 条件 1：仅 chat/completions
+        String path = request.path();
+        if (path == null || !path.endsWith("/v1/chat/completions")) {
+            return null;
+        }
+        // 条件 2：非流式
+        if (detectSseRequest(request, body)) {
+            return null;
+        }
+        if (body == null || body.length == 0) {
+            return null;
+        }
+        String bodyText = new String(body, java.nio.charset.StandardCharsets.UTF_8);
+        try {
+            JsonNode root = MAPPER.readTree(bodyText);
+            if (!(root instanceof com.fasterxml.jackson.databind.node.ObjectNode)) {
+                return null;
+            }
+            // 条件 3：temperature == 0 或缺失
+            JsonNode temp = root.get("temperature");
+            if (temp != null && !temp.isNull()) {
+                if (!temp.isNumber() || temp.asDouble() != 0.0) {
+                    return null;   // temperature>0（或非数值）：输出不可复现，不缓存
+                }
+            }
+        } catch (Exception e) {
+            return null;   // 非法 JSON：不缓存
+        }
+        return responseCacheService.computeKey(bodyText);
+    }
+
+    /**
+     * 向流式请求体注入 {@code stream_options: {"include_usage": true}}。
+     * <p>
+     * OpenAI 协议默认不在流式响应里返回 usage；注入该选项后上游会在最后一块
+     * SSE 帧附带 {@code usage}，网关得以逐请求记账（功能一）。客户端已显式传
+     * {@code stream_options} 时不覆盖——尊重客户端意图（可能主动关闭 usage）。
+     * <p>
+     * 解析/注入失败时原样返回 body：记账是增强，绝不因注入失败改变转发语义。
+     *
+     * @param body 原始请求体字节
+     * @return 注入后的请求体字节；无需注入或注入失败时原样返回
+     */
+    private byte[] injectIncludeUsage(byte[] body) {
+        if (body == null || body.length == 0) {
+            return body;
+        }
+        try {
+            JsonNode root = MAPPER.readTree(body);
+            if (!(root instanceof ObjectNode obj)) {
+                return body;   // 非对象 JSON（理论上不会），原样转发
+            }
+            if (obj.has("stream_options")) {
+                return body;   // 客户端已显式指定，尊重其意图
+            }
+            obj.putObject("stream_options").put("include_usage", true);
+            return MAPPER.writeValueAsBytes(obj);
+        } catch (Exception e) {
+            log.debug("[gateway] 注入 stream_options 失败（原样转发）: {}", e.getMessage());
+            return body;
+        }
+    }
 
     private String extractBearer(Request request) {
         String header = request.header("Authorization");
@@ -443,6 +959,29 @@ public class OpenAiGatewayController {
                 .contentType("application/json;charset=utf-8")
                 .header("X-Queue-Reason", code);
         raw.body("{\"error\":{\"message\":\"所有后端繁忙，请稍后重试\",\"type\":\"rate_limited\","
+                + "\"code\":\"" + code + "\"}}");
+        return raw;
+    }
+
+    /**
+     * 限速拒绝响应（功能二）：{@code 429 + Retry-After}。
+     * <p>
+     * 复用 {@link #busy} 的响应结构（错误体 + Retry-After + ASCII 诊断头）。
+     * 响应体的 {@code code} 为触发的限制类型（rpm / tpm / quota），
+     * 便于客户端与运维区分具体阈值；message 为中文说明（UTF-8 体，安全）。
+     *
+     * @param limitResult {@link RateLimitService#check} 的拒绝结果
+     * @return 429 响应
+     */
+    private Response rateLimited(RateLimitService.RateLimitResult limitResult) {
+        int seconds = Math.max(1, limitResult.retryAfterSeconds());
+        String code = limitResult.limitType() == null ? "rate_limited" : limitResult.limitType();
+        ResponseBuilder.RawResponse raw = ResponseBuilder.raw()
+                .status(429)
+                .contentType("application/json;charset=utf-8")
+                .header("Retry-After", String.valueOf(seconds))
+                .header("X-Queue-Reason", code);
+        raw.body("{\"error\":{\"message\":\"" + limitResult.reason() + "\",\"type\":\"rate_limited\","
                 + "\"code\":\"" + code + "\"}}");
         return raw;
     }

@@ -81,6 +81,23 @@ public class ApiKey extends BaseModel<ApiKey, Long> {
     @Column(name = "owner_id")
     private Long ownerId;
 
+    /**
+     * 每 Key 日 token 配额（prompt + completion 合计），0 = 不限（功能二）。
+     * <p>
+     * 当日累计 token 超过该值时，后续请求返回 429 + Retry-After。
+     * 累计口径：内存计数（{@code RateLimitService}）+ request_logs 按日聚合兜底。
+     */
+    @Column(name = "quota_tokens")
+    private Integer quotaTokens;
+
+    /** 每分钟请求数上限（RPM），0 = 不限（功能二）。超限返回 429 + Retry-After。 */
+    @Column(name = "rpm_limit")
+    private Integer rpmLimit;
+
+    /** 每分钟 token 数上限（TPM），0 = 不限（功能二）。超限返回 429 + Retry-After。 */
+    @Column(name = "tpm_limit")
+    private Integer tpmLimit;
+
     @Column(name = "created_at", fill = TimestampFill.CreatedTimeStringFill.class)
     private String createdAt;
 
@@ -195,6 +212,18 @@ public class ApiKey extends BaseModel<ApiKey, Long> {
 
     public Long getOwnerId() { return ownerId; }
     public void setOwnerId(Long ownerId) { this.ownerId = ownerId; }
+
+    /** 日 token 配额，未设置视为 0（不限）。getter 空值回退 0，与列默认值一致。 */
+    public int getQuotaTokens() { return quotaTokens == null ? 0 : quotaTokens; }
+    public void setQuotaTokens(Integer quotaTokens) { this.quotaTokens = quotaTokens; }
+
+    /** 每分钟请求数上限，未设置视为 0（不限） */
+    public int getRpmLimit() { return rpmLimit == null ? 0 : rpmLimit; }
+    public void setRpmLimit(Integer rpmLimit) { this.rpmLimit = rpmLimit; }
+
+    /** 每分钟 token 数上限，未设置视为 0（不限） */
+    public int getTpmLimit() { return tpmLimit == null ? 0 : tpmLimit; }
+    public void setTpmLimit(Integer tpmLimit) { this.tpmLimit = tpmLimit; }
 
     /** 某用户名下的全部 Key（需求 5：管理员从用户看其 Key） */
     public static List<ApiKey> byOwner(Long ownerId) {

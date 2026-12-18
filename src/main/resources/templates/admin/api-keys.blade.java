@@ -33,6 +33,7 @@
         <div>
             <h2 class="md-card-title">API Key</h2>
             <div class="md-hint" style="margin-top:4px">管理网关访问凭证：权重决定分配份额，等级决定可用后端层级，会话并发限制同一 Key 的并行请求数。</div>
+            <div class="md-hint" style="margin-top:2px">配额与限速：日 token 配额与 RPM / TPM 阈值均为 0 表示不限；超限返回 429（限速在准入之后检查，不占准入槽位）。</div>
         </div>
         <div style="display:flex;align-items:center;gap:10px">
             <span class="md-chip md-chip--neutral">共 {{ $keyTotal }} 个</span>
@@ -54,6 +55,7 @@
             <th>权重</th>
             <th>等级</th>
             <th>会话并发</th>
+            <th>配额 / 限速</th>
             <th>状态</th>
             <th>最近使用</th>
             <th style="text-align:right">操作</th>
@@ -95,6 +97,14 @@
             <td><span class="md-chip">{{ $key->getWeight() }}</span></td>
             <td><span class="md-chip">{{ $key->getLevel() }}</span></td>
             <td><span class="md-chip">{{ $key->getConcurrency() }}</span></td>
+            <td>
+                {{-- 三阈值摘要：日配额 / RPM / TPM，0=不限显示「不限」 --}}
+                <div class="md-hint" style="line-height:1.5">
+                    日 {{ $key->getQuotaTokens() > 0 ? $key->getQuotaTokens() : '不限' }} ·
+                    RPM {{ $key->getRpmLimit() > 0 ? $key->getRpmLimit() : '不限' }} ·
+                    TPM {{ $key->getTpmLimit() > 0 ? $key->getTpmLimit() : '不限' }}
+                </div>
+            </td>
             <td>
                 {{-- 服务端 toggle 是「翻转」语义：复选框只反映当前状态，翻转由服务端完成 --}}
                 <form method="post" action="/admin/api-keys/toggle">
@@ -174,6 +184,21 @@
                         <input class="md-input" type="number" id="newKeyConcurrency" name="concurrency" value="1" min="1" max="32">
                         <div class="md-hint">同一会话最大在途请求数，默认 1 即串行</div>
                     </div>
+                    <div class="md-field">
+                        <label for="newKeyQuota">日 token 配额</label>
+                        <input class="md-input" type="number" id="newKeyQuota" name="quotaTokens" value="0" min="0">
+                        <div class="md-hint">当日 prompt+completion 累计上限，0=不限；超限 429</div>
+                    </div>
+                    <div class="md-field">
+                        <label for="newKeyRpm">RPM（每分钟请求数）</label>
+                        <input class="md-input" type="number" id="newKeyRpm" name="rpmLimit" value="0" min="0">
+                        <div class="md-hint">每分钟请求数上限，0=不限；超限 429</div>
+                    </div>
+                    <div class="md-field md-field--full">
+                        <label for="newKeyTpm">TPM（每分钟 token 数）</label>
+                        <input class="md-input" type="number" id="newKeyTpm" name="tpmLimit" value="0" min="0">
+                        <div class="md-hint">每分钟 token 数上限，0=不限；超限 429</div>
+                    </div>
                 </div>
             </div>
             <div class="md-dialog-actions">
@@ -212,6 +237,21 @@
                         <label>会话并发</label>
                         <input class="md-input" type="number" name="concurrency" value="{{ $key->getConcurrency() }}" min="1" max="32">
                         <div class="md-hint">同一会话最大在途请求数，默认 1 即串行</div>
+                    </div>
+                    <div class="md-field">
+                        <label>日 token 配额</label>
+                        <input class="md-input" type="number" name="quotaTokens" value="{{ $key->getQuotaTokens() }}" min="0">
+                        <div class="md-hint">当日 prompt+completion 累计上限，0=不限；超限 429</div>
+                    </div>
+                    <div class="md-field">
+                        <label>RPM（每分钟请求数）</label>
+                        <input class="md-input" type="number" name="rpmLimit" value="{{ $key->getRpmLimit() }}" min="0">
+                        <div class="md-hint">每分钟请求数上限，0=不限；超限 429</div>
+                    </div>
+                    <div class="md-field md-field--full">
+                        <label>TPM（每分钟 token 数）</label>
+                        <input class="md-input" type="number" name="tpmLimit" value="{{ $key->getTpmLimit() }}" min="0">
+                        <div class="md-hint">每分钟 token 数上限，0=不限；超限 429</div>
                     </div>
                 </div>
             </div>

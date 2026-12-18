@@ -63,6 +63,29 @@
 
 <div class="md-card">
     <div class="md-card-header">
+        <h2 class="md-card-title">Token 消耗（功能一）</h2>
+    </div>
+    <div class="md-stats" style="margin-bottom: 0;">
+        <div class="md-stat-card">
+            <div class="n">{{ $stats->totalTokens() }}</div>
+            <div class="l">总 token 消耗（{{ $windowDays }} 天）</div>
+        </div>
+        <div class="md-stat-card">
+            <div class="n">{{ $stats->promptTokenSum() }}</div>
+            <div class="l">输入 token（prompt）</div>
+        </div>
+        <div class="md-stat-card">
+            <div class="n">{{ $stats->completionTokenSum() }}</div>
+            <div class="l">输出 token（completion）</div>
+        </div>
+    </div>
+    <p class="muted" style="margin: 12px 0 0;">
+        仅统计放行（ADMITTED）记录；上游未返回 usage 的请求记 0。
+    </p>
+</div>
+
+<div class="md-card">
+    <div class="md-card-header">
         <h2 class="md-card-title">数据保留与清理</h2>
     </div>
     <p class="muted" style="margin: 0 0 12px;">

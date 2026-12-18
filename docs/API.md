@@ -12,10 +12,11 @@
 3. [OpenAI 兼容网关 API](#3-openai-兼容网关-api)
 4. [错误与排队语义](#4-错误与排队语义)
 5. [准入模型说明](#5-准入模型说明)
-6. [管理后台使用指南](#6-管理后台使用指南)
-7. [管理 HTTP 接口](#7-管理-http-接口)
+6. [Token 记账、配额限速、响应缓存与失败重试](#6-token-记账配额限速响应缓存与失败重试)
+7. [管理后台使用指南](#7-管理后台使用指南)
 8. [用户门户](#8-用户门户)
-9. [部署注意事项](#9-部署注意事项)
+9. [管理 HTTP 接口](#9-管理-http-接口)
+10. [部署注意事项](#10-部署注意事项)
 
 ---
 
@@ -27,6 +28,10 @@
 - **后端槽位控制**：每个 vLLM 后端配置容量（`capacity`），同一时刻 in-flight 请求数不超过容量。
 - **按权重分配份额**：多个 API Key 按权重比例获得服务机会（加权公平）。权重为**双层**：有效权重 = 用户权重 + Key 权重（各 0-9，见 5.4）。
 - **忙时排队**：会话路径忙时返回 `503 + Retry-After`，客户端按指示重试；无会话路径槽位满返回 `429` 快速失败。
+- **Token 用量记账**：逐请求记录 prompt/completion token 数（见 §6.1）。
+- **配额与限速**：每 Key 可配日 token 配额、RPM、TPM，超限 429（见 §6.2）。
+- **精确响应缓存**：非流式 + temperature=0 的相同请求进程内 LRU 缓存，命中直接回放（见 §6.3）。
+- **失败自动重试**：上游 5xx / 连接失败时自动换后端重试，客户端无感（见 §6.4）。
 
 服务端不维护常驻队列与排队位置——排队由客户端重试行为承载，每次重试重新走一遍准入判定。
 
@@ -328,7 +333,7 @@ curl http://127.0.0.1:8090/v1/models \
 |---|---|---|---|---|
 | **401** | 缺少 `Authorization` 头；或 Key 无效/已停用 | — | `缺少 Authorization: Bearer <api-key>` 或 `API Key 无效或已停用` | 检查 Key 是否正确、是否被停用 |
 | **403** | Key 已停用（终态；双层权重下 `weight=0` 不再触发 403，仅影响份额） | — | `该 API Key 已停用或权重为 0` | 不重试，联系管理员 |
-| **429** | 匿名请求（无 `x-session-id`）且后端槽位已满或等级不足 | `X-Queue-Reason` | `所有后端繁忙，请稍后重试` | 自行决定退避节奏，无 Retry-After |
+| **429** | 匿名请求（无 `x-session-id`）且后端槽位已满或等级不足；或触发配额/限速（RPM/TPM/日配额，见 §6.2） | `X-Queue-Reason`；限速时另有 `Retry-After` | `所有后端繁忙，请稍后重试` 或限速提示 | 槽位满自行退避；限速按 Retry-After 重试 |
 | **503** | 携带 `x-session-id` 的请求忙时 | `Retry-After`（秒）、`X-Queue-Reason` | `排队中，请按 Retry-After 重试` | 按 Retry-After 秒数重试 |
 | **502** | 转发到后端失败（构造请求失败或上游不可达） | — | `构造转发请求失败` 或 `转发到后端失败：<backendId>` | 稍后重试或检查后端 |
 
@@ -472,9 +477,101 @@ def call_gateway(url, headers, body, max_retries=30):
 
 ---
 
-## 6. 管理后台使用指南
+## 6. Token 记账、配额限速、响应缓存与失败重试
 
-### 6.1 统一身份认证登录
+本章描述四项增强功能：逐请求 token 用量记账（§6.1）、每 Key 配额与限速（§6.2）、精确响应缓存（§6.3）、失败自动重试（§6.4）。四项功能对客户端**完全透明**——客户端无需修改任何请求头或请求体，网关内部自动完成记账、限速判定、缓存回放与失败重试。
+
+### 6.1 逐请求 Token 用量记账
+
+每个经网关转发的请求，其上游响应中的 `usage` 字段会被解析并写入 `request_logs` 表：
+
+| 字段 | 说明 |
+|---|---|
+| `prompt_tokens` | 输入 token 数（上游 `usage.prompt_tokens`） |
+| `completion_tokens` | 输出 token 数（上游 `usage.completion_tokens`） |
+
+**流式请求**：网关在转发时自动注入 `stream_options: {"include_usage": true}`（若客户端未携带），使 vLLM 在最后一块 SSE 帧中附带 usage 数据。网关逐帧扫描，取最后一个含 `usage` 的帧解析落库。
+
+**兜底语义**：上游未返回 usage（如旧版 vLLM）或格式异常时，记账为 0 token——**绝不阻断主流程**，与日志「写失败静默」原则一致。
+
+**管理后台**：7 天统计页（`/admin/stats`）新增「总 token 消耗」聚合列（prompt + completion 求和），按日展示。
+
+### 6.2 每 Key 配额与限速
+
+每个 API Key 可独立配置三类限制（管理后台「API Key 管理」页面编辑），全部在准入之后、转发之前检查，**不占准入槽位**：
+
+| 字段 | 含义 | 0 的语义 | 超限响应 |
+|---|---|---|---|
+| `rpm_limit` | 每分钟请求数上限（60 秒滑动窗口） | 不限 | 429 + `Retry-After: 60` |
+| `tpm_limit` | 每分钟 token 数上限（60 秒滑动窗口） | 不限 | 429 + `Retry-After: 60` |
+| `quota_tokens` | 当日 token 总配额（prompt + completion 累计） | 不限 | 429 + `Retry-After: 3600` |
+
+**检查顺序**：RPM → TPM → 日配额。任一超限即拒绝，响应体复用现有 429 格式（`{"error":{"message":"...","type":"rate_limited","code":"..."}}`），`code` 取值为 `rpm_exceeded` / `tpm_exceeded` / `quota_exceeded`。
+
+**计数语义**：
+- RPM 在检查通过时**预占**一个名额（在途请求也被计数），避免并发请求绕过上限。
+- TPM 与日配额在响应成功后**回填**真实 token 数（依赖 §6.1 的解析结果）。
+- 三阈值全为 0 时热路径快速返回，不产生任何状态。
+
+**进程内计数**：限速计数只存内存（`ConcurrentHashMap`），进程重启后窗口计数归零。滑动窗口本身只有 60 秒，重启损失可忽略；日配额是「软上限」语义（防滥用而非精确计费），重启后当天重新累计。
+
+**跨日重置**：日配额按服务器本地日期（`LocalDate.now()`）判定，跨日自动归零。
+
+### 6.3 精确响应缓存
+
+非流式 + `temperature=0` 的 `POST /v1/chat/completions` 请求，进程内 LRU 缓存响应。命中的请求直接回放，**不经过准入队列**（不占槽位、不转发上游）。
+
+**缓存条件**（全部满足才缓存）：
+1. 路径为 `POST /v1/chat/completions`；
+2. 非流式（请求体无 `stream: true` 且 Accept 不含 `text/event-stream`）；
+3. `temperature == 0` 或缺失（后端默认 0）。
+
+**缓存键**：SHA-256(model + messages + temperature + top_p + max_tokens + max_completion_tokens + stop + presence_penalty + frequency_penalty + response_format + tools + tool_choice)。只含影响输出的参数，客户端附加的无关字段不进键。
+
+**命中响应**：直接回放缓存的响应体（`Content-Type: application/json`），附加响应头 `X-Cache: HIT`。未命中走正常链路，成功后存入缓存（`X-Cache: MISS` 或不带该头）。
+
+**配置**（`application.yml` 的 `app.cache.response` 节，支持环境变量覆盖）：
+
+| 配置项 | 环境变量 | 默认值 | 说明 |
+|---|---|---|---|
+| `enabled` | `RESPONSE_CACHE_ENABLED` | `true` | 总开关：false 时 get/put 均空操作 |
+| `max-entries` | `RESPONSE_CACHE_MAX_ENTRIES` | `500` | 容量上限（条），超出淘汰最久未使用 |
+| `ttl-seconds` | `RESPONSE_CACHE_TTL_SECONDS` | `3600` | 条目 TTL（秒），过期视为 miss |
+
+**多实例注意**：缓存是进程内的，多实例部署时各实例缓存独立（命中率随实例数稀释，语义仍安全——temperature=0 的输出可复现，任实例回放结果一致）。
+
+### 6.4 失败自动重试
+
+上游 vLLM 后端返回 5xx 或连接类失败（拒绝 / 超时 / 中断）时，网关自动换另一个健康后端重试，对客户端**完全透明**——客户端无需修改任何请求，重试在网关内部完成。
+
+**重试语义**（硬约束）：
+
+| 约束 | 说明 |
+|---|---|
+| 不重新准入 | 重试只是换后端转发，不再进入 `AdmissionScheduler.decide()`——同会话的在途计数不会被多算 |
+| 最多重试 2 次 | 1 次原始转发 + 2 次重试 = 最多转发 3 次（`app.retry.max-attempts`，默认 2） |
+| 指数退避 | 第 i 次重试等 `base × 2^(i-1)` 毫秒（默认 500ms、1000ms，`app.retry.base-backoff-millis`） |
+| 可重试失败 | 上游 5xx、连接类失败（`ConnectException` / `SocketTimeoutException` / `IOException`） |
+| 不可重试 | 4xx 等客户端错误直接透传，不重试 |
+| 流式限制 | 仅在向客户端写出第一个字节之前可重试；一旦开始写出 SSE 数据，后续失败不再重试（客户端已收到部分内容，重试会导致重复） |
+| 后端选择 | 排除上次失败的后端，在其余健康后端中选在途最少者；无剩余可用后端时放弃重试 |
+
+**配置**（`application.yml` 的 `app.retry` 节，支持环境变量覆盖）：
+
+| 配置项 | 环境变量 | 默认值 | 说明 |
+|---|---|---|---|
+| `max-attempts` | `RETRY_MAX_ATTEMPTS` | `2` | 最大重试次数（0=不重试） |
+| `base-backoff-millis` | `RETRY_BASE_BACKOFF_MILLIS` | `500` | 退避基础等待毫秒 |
+
+**日志**：每次重试记 INFO 日志（`[gateway] 转发失败重试: failedBackend=... retryAttempt=.../... reason=... → retryBackend=...`），运维可据此排查后端健康。
+
+**与限速/缓存的交互**：重试发生在准入之后、转发环节内部——限速检查（§6.2）在重试循环之前已完成，缓存写入（§6.3）在重试成功之后执行。重试不触发额外的限速计数。
+
+---
+
+## 7. 管理后台使用指南
+
+### 7.1 统一身份认证登录
 
 管理后台登录完全走学校统一身份认证系统（OAuth2.0 授权码模式），**本系统不保存本地口令，也不接触用户口令**。
 
@@ -491,11 +588,11 @@ def call_gateway(url, headers, body, max_retries=30):
        → 302 到 /admin
 ```
 
-- **管理员判定**：认证系统返回的 `allRole` 命中 `app.sso.admin-roles`（默认 `教师,教职工`）时，本地记录角色为 `admin`，登录后进入管理后台 `/admin`；其余账号为 `user`，登录后进入**用户门户** `/portal`（选模型、提交访问申请、查看自己的 Key，见第 7 章）。纯学生账号不再落入 `/admin/forbidden` 死胡同；该提示页仅保留给**已登录但账号被停用**的场景，并新增「前往用户门户」入口。
+- **管理员判定**：认证系统返回的 `allRole` 命中 `app.sso.admin-roles`（默认 `教师,教职工`）时，本地记录角色为 `admin`，登录后进入管理后台 `/admin`；其余账号为 `user`，登录后进入**用户门户** `/portal`（选模型、提交访问申请、查看自己的 Key，见第 8 章）。纯学生账号不再落入 `/admin/forbidden` 死胡同；该提示页仅保留给**已登录但账号被停用**的场景，并新增「前往用户门户」入口。
 - **登出**：`GET /admin/logout` → JWT 加入黑名单（立即失效）+ 清除 Cookie → 302 到 `/admin/login`。
 - **未配置 SSO 时**：`/admin/login` 渲染提示页「统一身份认证尚未配置（app.sso.client-id / client-secret），无法登录。」
 
-### 6.2 页面功能总览
+### 7.2 页面功能总览
 
 管理后台共 8 个页面，侧栏按「接入 → 调度 → 治理」顺序排列：
 
@@ -595,9 +692,9 @@ def call_gateway(url, headers, body, max_retries=30):
 - **删除**：最后一个可用管理员不允许删除（否则认证开启后将无法进入管理后台），删除结果如实回显（`已删除` / `删除被拒绝：不能删除最后一个可用管理员`）。
 - 首次启动会用 `BOOTSTRAP_ADMIN_STAFF_NO` 在本地建一个管理员占位账号；已存在则原样保留（不修改任何字段）。
 
-### 6.3 认证与授权中间件
+### 7.3 认证与授权中间件
 
-`/admin/**` 挂载两道中间件（`/portal/**` 的口径见第 7 章）：
+`/admin/**` 挂载两道中间件（`/portal/**` 的口径见第 8 章）：
 
 1. **`AdminAuthenticate`**：校验 JWT，同时支持 `Authorization: Bearer` 与 Cookie（`ac_admin_token`）两种传递方式。未登录时：页面请求 302 到 `/admin/login`；JSON 请求（`Accept: application/json` 或 `X-Requested-With: XMLHttpRequest`）返回 401。
 2. **`RequireAdmin`**：校验 `role=admin` 且账号处于启用状态。**已登录但非管理员 → 302 到 `/admin/forbidden` 提示页**（渲染「无访问权限」，避免用户以为系统坏了）；只有**账号已停用**才返回纯 403。
@@ -608,11 +705,11 @@ def call_gateway(url, headers, body, max_retries=30):
 
 ---
 
-## 7. 用户门户
+## 8. 用户门户
 
-普通师生（`role=user`）的自助入口：登录后选择模型、提交访问申请、跟踪审批状态、获取自己的 API Key。**普通用户不需要进入管理后台**，SSO 登录后自动落到 `/portal`（见 6.1 登录分流）。
+普通师生（`role=user`）的自助入口：登录后选择模型、提交访问申请、跟踪审批状态、获取自己的 API Key。**普通用户不需要进入管理后台**，SSO 登录后自动落到 `/portal`（见 7.1 登录分流）。
 
-### 7.1 认证与授权中间件
+### 8.1 认证与授权中间件
 
 `/portal/**` 挂载两道中间件：
 
@@ -624,7 +721,7 @@ def call_gateway(url, headers, body, max_retries=30):
 
 `app.admin.auth-enabled=false`（本机免认证模式）时由 `LocalDevAdminShim` 注入虚拟管理员，其 id=-1 在门户里查不到任何申请与 Key，页面自然为空。
 
-### 7.2 页面路由
+### 8.2 页面路由
 
 | 方法 | 路径 | 表单字段 | 说明 |
 |---|---|---|---|
@@ -637,24 +734,24 @@ def call_gateway(url, headers, body, max_retries=30):
 - **我的 Key**：本人名下 Key（打码明文 + 复制入口）。`owner_id` 为空的 Key 不会出现在这里（归属查询按 `owner_id = 本人 id`）。
 - **模型选项**：当前后端池配置中可用的 `default_model` 列表。
 
-### 7.3 提交申请的规则
+### 8.3 提交申请的规则
 
 - `model` 为空（未选且未填）→ flash「请选择或填写要使用的模型」，不入库；模型值仅做首尾空白裁剪。
 - `purpose` 为空按「未说明」入库，不阻断提交。
 - 同一模型已有待审批单时重复提交 → flash 重复提交提示（`IllegalStateException`），不产生重复单。
 - 提交成功 → flash「申请已提交，等待管理员审批」。flash 消息经会话一次性读取并清除。
 
-### 7.4 与管理员侧的闭环
+### 8.4 与管理员侧的闭环
 
-用户在门户提交申请 → 管理员在 `/admin/requests` 审批（见 6.2「访问申请」）→ 批准后自动为该用户生成 `sk-ac-*` Key（`owner_id` 挂该用户），用户回到门户「我的 Key」即可看到打码明文与复制入口，用该 Key 调 `/v1/chat/completions` 等 OpenAI 兼容端点（第 3 章）。
+用户在门户提交申请 → 管理员在 `/admin/requests` 审批（见 7.2「访问申请」）→ 批准后自动为该用户生成 `sk-ac-*` Key（`owner_id` 挂该用户），用户回到门户「我的 Key」即可看到打码明文与复制入口，用该 Key 调 `/v1/chat/completions` 等 OpenAI 兼容端点（第 3 章）。
 
 **隐私边界**：门户不向用户暴露任何权重字段——Key 的 `weight` / `level`、用户的 `weight` 均不出现在门户视图数据里（需求 8）。Key 明文只在管理员批准的那一刻回显过一次，此后门户只能看到打码值。
 
 ---
 
-## 8. 管理 HTTP 接口
+## 9. 管理 HTTP 接口
 
-### 8.1 健康探针
+### 9.1 健康探针
 
 ```
 GET /healthz
@@ -666,7 +763,7 @@ GET /healthz
 {"status": "ok"}
 ```
 
-### 8.2 当前登录者
+### 9.2 当前登录者
 
 ```
 GET /admin/me
@@ -687,7 +784,7 @@ GET /admin/me
 
 未登录返回 401。
 
-### 8.3 管理页面路由（需管理员会话 Cookie）
+### 9.3 管理页面路由（需管理员会话 Cookie）
 
 以下路由除 `/admin/login`、`/admin/sso/callback`、`/admin/logout`、`/admin/forbidden` 外均需管理员会话。页面请求未登录时 302 到 `/admin/login`；已登录但非管理员时 302 到 `/admin/forbidden`。
 
@@ -762,13 +859,13 @@ GET /admin/me
 | GET | `/admin/sso/callback` | 认证系统回调（`?code=...`） |
 | GET | `/admin/logout` | 登出：JWT 黑名单 + 清 Cookie |
 
-### 8.4 布尔值解析规则
+### 9.4 布尔值解析规则
 
 表单布尔字段（`enabled`）的解析（`parseBool`）：`null` → 不修改该字段；`"1"` / `"true"` / `"on"` / `"yes"` → true；其余非空值 → false。
 
 **注意**：本系统没有「新建接口收 enabled」的路径——新建 Key / 后端 / 管理员时 `enabled` 不参与，一律按默认值落库（启用）。因此「未勾选→false」只发生在**更新接口显式传入 `enabled=false`** 时。HTML checkbox 未勾选时不提交字段，更新接口对 `enabled` 只在显式传入值时生效。
 
-### 8.5 操作结果回显（?message= 横幅）
+### 9.5 操作结果回显（?message= 横幅）
 
 所有管理写操作（新建/修改/删除/启停/健康检查/角色切换）完成后 302 重定向回对应列表页，并附 `?message=<URL 编码的中文结果>`。列表页顶部渲染为横幅，如实回显成功或失败：
 
@@ -779,9 +876,9 @@ GET /admin/me
 
 ---
 
-## 9. 部署注意事项
+## 10. 部署注意事项
 
-### 9.1 单机 / 多机队列驱动选择
+### 10.1 单机 / 多机队列驱动选择
 
 | 部署模式 | `QUEUE_DRIVER` | 协调状态存放 | 适用场景 |
 |---|---|---|---|
@@ -794,7 +891,7 @@ GET /admin/me
 
 `sync` 为进程内存队列，重启即清空；`database` 把任务写入 `jobs` 表，重启后仍可消费。`jobs` / `failed_jobs` 两张表由应用自带的迁移在启动时统一创建，无需手工执行 DDL。
 
-### 9.2 nginx 反代 SSE 要点
+### 10.2 nginx 反代 SSE 要点
 
 SSE 流式响应（`/v1/**` 的 `text/event-stream`）必须关闭代理缓冲，否则响应会被 nginx 缓冲后一次性发送，客户端无法实时接收。
 
@@ -824,7 +921,7 @@ location / {
 - **`proxy_read_timeout` / `proxy_send_timeout`**：要大于「单次 Retry-After 上限 + 单次生成耗时」，否则长生成会被 nginx 掐断。
 - 网关自身对 SSE 响应额外附加 `Cache-Control: no-cache` 与 `X-Accel-Buffering: no` 头（后者是 nginx 专用指令，告知 nginx 不缓冲该响应）。
 
-### 9.3 Blade 模板运行时编译需 jdk.compiler
+### 10.3 Blade 模板运行时编译需 jdk.compiler
 
 管理后台页面使用 Blade 模板（`jblade` 引擎），**模板在运行时编译**。因此部署包的 jlink 定制 JRE **必须包含 `jdk.compiler` 模块**，否则后台页面会报错（无法编译模板）。
 
@@ -834,7 +931,7 @@ location / {
 jlink --add-modules jdk.compiler,java.base,... --output runtime
 ```
 
-### 9.4 生产必设凭证
+### 10.4 生产必设凭证
 
 | 变量 | 说明 |
 |---|---|
@@ -844,7 +941,7 @@ jlink --add-modules jdk.compiler,java.base,... --output runtime
 
 **启动自检**：应用启动时检查 `jaravel.key` 与 `app.jwt.secret` 是否仍为配置文件里的默认占位值（`please-set-JARAVEL_KEY-in-production` / `change-me-in-production-32-bytes-min!!`）或空值。命中时输出告警日志，提示用 `openssl rand -hex 32` 生成真实随机值并经环境变量注入（只告警不阻断——本地开发用默认值跑通流程是合理场景）。生产部署务必消除该告警。
 
-### 9.5 部署包结构（Windows）
+### 10.5 部署包结构（Windows）
 
 ```
 ai-api-center-部署包-20261125\
@@ -859,11 +956,11 @@ ai-api-center-部署包-20261125\
 
 启动需**管理员权限**（监听 80 端口）。`start.bat` 按自身位置定位各组件，解压位置可任意（建议不带空格）。
 
-### 9.6 数据备份
+### 10.6 数据备份
 
 备份 `data\` 目录（一个 SQLite 文件）即可；恢复时整个目录换回并重启。升级用新版部署包解压到**同一目录**覆盖（先 `stop.bat` 停服务）；`data\ai-api-center.db` 会保留，表结构变更由启动时的迁移自动完成。
 
-### 9.7 常见问题
+### 10.7 常见问题
 
 - **`/v1` 返回 400「缺少 x-session-id」**：这是旧版本的行为，新版已放宽——不携带 `x-session-id` 的请求按普通 OpenAI 网关处理。若仍出现 400，说明服务器上跑的还是旧 jar。
 - **`/v1` 返回 429 且没有 Retry-After**：请求没带 `x-session-id` 且当时所有后端槽位已满，属正常快速失败（`X-Queue-Reason: backend_full`），稍后重试即可。

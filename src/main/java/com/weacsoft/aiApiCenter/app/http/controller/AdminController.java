@@ -147,10 +147,27 @@ public class AdminController {
         if (request.input("concurrency") != null && concurrency == null) {
             return ResponseBuilder.error(400, "concurrency 必须是整数");
         }
+        // 配额与限速三阈值（功能二）：缺省 0=不限，非法值按 400 拒绝（与其余数值字段一致）
+        Integer quotaTokens = parseIntOrNull(request.input("quotaTokens"));
+        if (request.input("quotaTokens") != null && quotaTokens == null) {
+            return ResponseBuilder.error(400, "quotaTokens 必须是整数");
+        }
+        Integer rpmLimit = parseIntOrNull(request.input("rpmLimit"));
+        if (request.input("rpmLimit") != null && rpmLimit == null) {
+            return ResponseBuilder.error(400, "rpmLimit 必须是整数");
+        }
+        Integer tpmLimit = parseIntOrNull(request.input("tpmLimit"));
+        if (request.input("tpmLimit") != null && tpmLimit == null) {
+            return ResponseBuilder.error(400, "tpmLimit 必须是整数");
+        }
         ApiKeyService.CreatedKey created = apiKeyService.create(label,
                 weight == null ? 1 : weight,
                 level == null ? 0 : level,
-                concurrency == null ? 1 : concurrency);
+                concurrency == null ? 1 : concurrency,
+                null,
+                quotaTokens == null ? 0 : quotaTokens,
+                rpmLimit == null ? 0 : rpmLimit,
+                tpmLimit == null ? 0 : tpmLimit);
         // 明文经会话一次性传递，绝不进 URL（浏览器历史/访问日志/Referer 都会留下明文）
         request.putSession(SESSION_FLASH_NEW_KEY, created.plaintext());
         return ResponseBuilder.redirect("/admin/api-keys");
@@ -181,7 +198,21 @@ public class AdminController {
         if (request.input("concurrency") != null && concurrency == null) {
             return ResponseBuilder.error(400, "concurrency 必须是整数");
         }
-        apiKeyService.update(id, label, weight, enabled, level, concurrency);
+        // 配额与限速三阈值（功能二）：null=不改，非法值按 400 拒绝
+        Integer quotaTokens = parseIntOrNull(request.input("quotaTokens"));
+        if (request.input("quotaTokens") != null && quotaTokens == null) {
+            return ResponseBuilder.error(400, "quotaTokens 必须是整数");
+        }
+        Integer rpmLimit = parseIntOrNull(request.input("rpmLimit"));
+        if (request.input("rpmLimit") != null && rpmLimit == null) {
+            return ResponseBuilder.error(400, "rpmLimit 必须是整数");
+        }
+        Integer tpmLimit = parseIntOrNull(request.input("tpmLimit"));
+        if (request.input("tpmLimit") != null && tpmLimit == null) {
+            return ResponseBuilder.error(400, "tpmLimit 必须是整数");
+        }
+        apiKeyService.update(id, label, weight, enabled, level, concurrency,
+                quotaTokens, rpmLimit, tpmLimit);
         return ResponseBuilder.redirect("/admin/api-keys");
     }
 

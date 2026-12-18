@@ -105,6 +105,29 @@ public class ApiKeyService {
      * @return 新建结果
      */
     public CreatedKey create(String label, int weight, int level, int concurrency, Long ownerId) {
+        return create(label, weight, level, concurrency, ownerId, 0, 0, 0);
+    }
+
+    /**
+     * 新建 Key（带等级、会话并发上限、归属用户与配额/限速三阈值，功能二）。
+     * <p>
+     * 三阈值默认 0（不限）：旧调用方零改动；审批通过路径可显式设定
+     * 日 token 配额（quotaTokens）、每分钟请求数上限（rpmLimit）与每分钟
+     * token 数上限（tpmLimit）。限速检查在准入之后、转发之前执行
+     * （{@code RateLimitService}），不占准入槽位。
+     *
+     * @param label       名称
+     * @param weight      权重
+     * @param level       等级
+     * @param concurrency 会话并发上限（&lt;1 会被纠正为 1）
+     * @param ownerId     归属用户 id（用户门户「我的 Key」按此过滤），null 表示平台 Key
+     * @param quotaTokens 日 token 配额，0=不限（负值归一为 0）
+     * @param rpmLimit    每分钟请求数上限，0=不限（负值归一为 0）
+     * @param tpmLimit    每分钟 token 数上限，0=不限（负值归一为 0）
+     * @return 新建结果
+     */
+    public CreatedKey create(String label, int weight, int level, int concurrency, Long ownerId,
+                             int quotaTokens, int rpmLimit, int tpmLimit) {
         String plaintext = generatePlaintext();
         ApiKey key = new ApiKey();
         key.setKeyHash(sha256(plaintext));
@@ -115,12 +138,16 @@ public class ApiKeyService {
         key.setLevel(Math.max(0, level));
         key.setConcurrency(Math.max(1, concurrency));
         key.setOwnerId(ownerId);
+        key.setQuotaTokens(Math.max(0, quotaTokens));
+        key.setRpmLimit(Math.max(0, rpmLimit));
+        key.setTpmLimit(Math.max(0, tpmLimit));
         key.setEnabled(true);
         key.setCreatedAt(TimestampFill.nowString());
         key.setUpdatedAt(TimestampFill.nowString());
         ApiKey saved = key.save();
-        log.info("[api-key] 新建 Key: id={}, label={}, weight={}, concurrency={}, owner={}",
-                saved != null ? saved.getId() : null, label, key.getWeight(), key.getConcurrency(), ownerId);
+        log.info("[api-key] 新建 Key: id={}, label={}, weight={}, concurrency={}, owner={}, quota={}, rpm={}, tpm={}",
+                saved != null ? saved.getId() : null, label, key.getWeight(), key.getConcurrency(), ownerId,
+                key.getQuotaTokens(), key.getRpmLimit(), key.getTpmLimit());
         return new CreatedKey(saved, plaintext);
     }
 
@@ -179,6 +206,24 @@ public class ApiKeyService {
      */
     public ApiKey update(Long id, String label, Integer weight, Boolean enabled,
                          Integer level, Integer concurrency) {
+        return update(id, label, weight, enabled, level, concurrency, null, null, null);
+    }
+
+    /**
+     * 修改名称 / 权重 / 启用状态 / 等级 / 会话并发上限 / 配额与限速三阈值（功能二）。
+     * <p>
+     * 每个参数传 {@code null} 表示「不修改」：界面只改名称时不会误把配额清零。
+     * 三阈值负值归一为 0（不限）。阈值变化后调度缓存立即失效——限速虽不在
+     * 调度器缓存里，但保持与其余字段一致的失效语义，避免缓存与实体漂移。
+     *
+     * @param quotaTokens 日 token 配额，null=不改；0=不限
+     * @param rpmLimit    每分钟请求数上限，null=不改；0=不限
+     * @param tpmLimit    每分钟 token 数上限，null=不改；0=不限
+     * @return 更新后的实体，不存在返回 null
+     */
+    public ApiKey update(Long id, String label, Integer weight, Boolean enabled,
+                         Integer level, Integer concurrency,
+                         Integer quotaTokens, Integer rpmLimit, Integer tpmLimit) {
         ApiKey key = ApiKey.findById(id);
         if (key == null) {
             return null;
@@ -200,12 +245,22 @@ public class ApiKeyService {
         if (concurrency != null) {
             key.setConcurrency(Math.max(1, concurrency));
         }
+        if (quotaTokens != null) {
+            key.setQuotaTokens(Math.max(0, quotaTokens));
+        }
+        if (rpmLimit != null) {
+            key.setRpmLimit(Math.max(0, rpmLimit));
+        }
+        if (tpmLimit != null) {
+            key.setTpmLimit(Math.max(0, tpmLimit));
+        }
         key.setUpdatedAt(TimestampFill.nowString());
         ApiKey saved = key.save();
         // 权重 / 启用状态 / 并发上限变了，调度器缓存的配置必须立刻失效
         configCache.invalidateWeights();
-        log.info("[api-key] 更新 Key: id={}, label={}, weight={}, enabled={}, concurrency={}",
-                id, key.getLabel(), key.getWeight(), key.getEnabled(), key.getConcurrency());
+        log.info("[api-key] 更新 Key: id={}, label={}, weight={}, enabled={}, concurrency={}, quota={}, rpm={}, tpm={}",
+                id, key.getLabel(), key.getWeight(), key.getEnabled(), key.getConcurrency(),
+                key.getQuotaTokens(), key.getRpmLimit(), key.getTpmLimit());
         return saved;
     }
 
