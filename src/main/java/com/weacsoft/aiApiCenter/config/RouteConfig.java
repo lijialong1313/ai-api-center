@@ -3,9 +3,12 @@ package com.weacsoft.aiApiCenter.config;
 import com.weacsoft.aiApiCenter.app.http.controller.AdminController;
 import com.weacsoft.aiApiCenter.app.http.controller.LoginController;
 import com.weacsoft.aiApiCenter.app.http.controller.OpenAiGatewayController;
+import com.weacsoft.aiApiCenter.app.http.controller.PortalController;
 import com.weacsoft.aiApiCenter.app.http.middleware.AdminAuthenticate;
 import com.weacsoft.aiApiCenter.app.http.middleware.RequireAdmin;
+import com.weacsoft.aiApiCenter.app.http.middleware.RequirePortal;
 import com.weacsoft.jaravel.vendor.route.Route;
+import com.weacsoft.jaravel.vendor.route.RouteCache;
 import com.weacsoft.jaravel.vendor.route.Router;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -28,20 +31,28 @@ public class RouteConfig {
     private final LoginController loginController;
     private final AdminController adminController;
     private final OpenAiGatewayController openAiGatewayController;
+    private final PortalController portalController;
     private final AdminAccessProperties adminAccess;
 
     public RouteConfig(LoginController loginController,
                        AdminController adminController,
                        OpenAiGatewayController openAiGatewayController,
+                       PortalController portalController,
                        AdminAccessProperties adminAccess) {
         this.loginController = loginController;
         this.adminController = adminController;
         this.openAiGatewayController = openAiGatewayController;
+        this.portalController = portalController;
         this.adminAccess = adminAccess;
     }
 
     @Bean
     public Router router() {
+        // jaravel 的 RouteCache 是 JVM 级静态缓存（键为 RouteDefinition 实例），跨
+        // Spring 上下文存活。测试里多个上下文先后构建各自的 Router，若不在每次构建前
+        // 清空，路由的中间件链（AdminAuthenticate/RequirePortal 等）会被上一个上下文的
+        // 缓存条目串用，导致 /portal 绕过认证直达控制器。生产只有单上下文，clear 为空操作。
+        RouteCache.clear();
         Router router = new Router();
 
         // 全局中间件：裁剪空白 + 空串转 null（对齐 Laravel Kernel $middleware）
@@ -140,6 +151,32 @@ public class RouteConfig {
                 protectedAdmin.get("/settings", adminController::settings);
                 protectedAdmin.post("/settings/save", adminController::saveSetting);
                 protectedAdmin.post("/settings/health-check", adminController::runHealthCheck);
+            });
+        });
+
+        // ---------- 用户门户：普通师生自助申请（需求 2/5） ----------
+        // 与 /admin 分离：/admin 是管理员后台，/portal 是普通用户入口。
+        // 登录统一走 /admin/login（SSO 同一套），登录后按角色分流：
+        //   管理员 → /admin；普通用户 → /portal；停用账号 → /admin/forbidden。
+        // 免认证模式下同样挂 LocalDevAdminShim，注入的虚拟管理员 id=-1
+        // 在门户里查不到申请与 Key，页面自然为空（不影响联调）。
+        //
+        // 中间件挂载采用与 admin 组一致的「嵌套 group」结构：外层只做 PREFIX，
+        // 内层 group 挂认证中间件再注册路由。单层 group 直接挂中间件时，
+        // 路由的中间件继承在 jaravel 的 RouteCache 跨上下文复用下不可靠
+        // （全量测试中 portal 路由曾绕过认证直达 controller），嵌套结构经
+        // admin 组验证稳定生效。
+        router.group(Map.of(Route.Group.PREFIX, "portal"), portalGroup -> {
+            portalGroup.group(Map.of(), portal -> {
+                if (adminAccess.isAuthEnabled()) {
+                    portal.middleware(new AdminAuthenticate());
+                    portal.middleware(new RequirePortal());
+                } else {
+                    portal.middleware(new LocalDevAdminShim(adminAccess));
+                }
+                portal.get("", portalController::index);
+                portal.get("/", portalController::index);
+                portal.post("/request", portalController::submitRequest);
             });
         });
 

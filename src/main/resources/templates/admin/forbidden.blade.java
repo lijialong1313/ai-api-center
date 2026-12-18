@@ -65,7 +65,11 @@
     </div>
     @endif
     <p style="font-size: 13px;">管理后台仅对具备教师 / 管理员角色的账号开放。如需使用，请联系系统管理员为你授权。</p>
-    <a class="md-btn" href="/admin/logout">
+    <a class="md-btn" href="/portal">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-5 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z"/></svg>
+        前往用户门户（申请使用模型）
+    </a>
+    <a class="md-btn md-btn--ghost" href="/admin/logout" style="margin-left:10px;background:transparent;color:var(--md-on-surface-variant);border:1px solid var(--md-outline-variant)">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z"/></svg>
         退出登录
     </a>

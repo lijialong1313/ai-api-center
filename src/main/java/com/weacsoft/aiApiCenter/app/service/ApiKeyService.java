@@ -129,6 +129,18 @@ public class ApiKeyService {
         return ApiKey.all();
     }
 
+    /**
+     * 某用户名下的 Key（用户门户「我的 Key」）。
+     * <p>
+     * ownerId 为 null 时返回空列表（不返回全表）。
+     */
+    public List<ApiKey> listByOwner(Long ownerId) {
+        if (ownerId == null) {
+            return java.util.List.of();
+        }
+        return ApiKey.byOwner(ownerId);
+    }
+
     /** 按主键取 */
     public ApiKey get(Long id) {
         return ApiKey.findById(id);

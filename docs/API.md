@@ -14,7 +14,8 @@
 5. [准入模型说明](#5-准入模型说明)
 6. [管理后台使用指南](#6-管理后台使用指南)
 7. [管理 HTTP 接口](#7-管理-http-接口)
-8. [部署注意事项](#8-部署注意事项)
+8. [用户门户](#8-用户门户)
+9. [部署注意事项](#9-部署注意事项)
 
 ---
 
@@ -490,7 +491,7 @@ def call_gateway(url, headers, body, max_retries=30):
        → 302 到 /admin
 ```
 
-- **管理员判定**：认证系统返回的 `allRole` 命中 `app.sso.admin-roles`（默认 `教师,教职工`）时，本地记录角色为 `admin`；否则为 `user`，访问后台落到 `/admin/forbidden`（纯学生账号被拒是设计行为）。
+- **管理员判定**：认证系统返回的 `allRole` 命中 `app.sso.admin-roles`（默认 `教师,教职工`）时，本地记录角色为 `admin`，登录后进入管理后台 `/admin`；其余账号为 `user`，登录后进入**用户门户** `/portal`（选模型、提交访问申请、查看自己的 Key，见第 7 章）。纯学生账号不再落入 `/admin/forbidden` 死胡同；该提示页仅保留给**已登录但账号被停用**的场景，并新增「前往用户门户」入口。
 - **登出**：`GET /admin/logout` → JWT 加入黑名单（立即失效）+ 清除 Cookie → 302 到 `/admin/login`。
 - **未配置 SSO 时**：`/admin/login` 渲染提示页「统一身份认证尚未配置（app.sso.client-id / client-secret），无法登录。」
 
@@ -596,7 +597,7 @@ def call_gateway(url, headers, body, max_retries=30):
 
 ### 6.3 认证与授权中间件
 
-`/admin/**` 挂载两道中间件：
+`/admin/**` 挂载两道中间件（`/portal/**` 的口径见第 7 章）：
 
 1. **`AdminAuthenticate`**：校验 JWT，同时支持 `Authorization: Bearer` 与 Cookie（`ac_admin_token`）两种传递方式。未登录时：页面请求 302 到 `/admin/login`；JSON 请求（`Accept: application/json` 或 `X-Requested-With: XMLHttpRequest`）返回 401。
 2. **`RequireAdmin`**：校验 `role=admin` 且账号处于启用状态。**已登录但非管理员 → 302 到 `/admin/forbidden` 提示页**（渲染「无访问权限」，避免用户以为系统坏了）；只有**账号已停用**才返回纯 403。
@@ -607,9 +608,53 @@ def call_gateway(url, headers, body, max_retries=30):
 
 ---
 
-## 7. 管理 HTTP 接口
+## 7. 用户门户
 
-### 7.1 健康探针
+普通师生（`role=user`）的自助入口：登录后选择模型、提交访问申请、跟踪审批状态、获取自己的 API Key。**普通用户不需要进入管理后台**，SSO 登录后自动落到 `/portal`（见 6.1 登录分流）。
+
+### 7.1 认证与授权中间件
+
+`/portal/**` 挂载两道中间件：
+
+1. **`AdminAuthenticate`**：与后台同一套 JWT 校验（Cookie `ac_admin_token` 或 `Authorization: Bearer`）。未登录时 302 到 `/admin/login`——登录入口统一，普通用户也走同一套 SSO。
+2. **`RequirePortal`**（与后台 `RequireAdmin` 相反）：
+   - 账号停用 → 403（「账号已停用，请联系管理员」，与后台口径一致）；
+   - 已登录且是管理员 → 302 到 `/admin`（管理员不需要门户，提前拦是为了不白渲染一次页面；`PortalController` 里也有同样的兜底跳转）；
+   - `role=user` → 放行。
+
+`app.admin.auth-enabled=false`（本机免认证模式）时由 `LocalDevAdminShim` 注入虚拟管理员，其 id=-1 在门户里查不到任何申请与 Key，页面自然为空。
+
+### 7.2 页面路由
+
+| 方法 | 路径 | 表单字段 | 说明 |
+|---|---|---|---|
+| GET | `/portal`、`/portal/` | — | 门户首页：申请入口 + 我的申请 + 我的 Key |
+| POST | `/portal/request` | `model`（必填）、`purpose`（可空） | 提交访问申请，302 回 `/portal` 并用一次性 flash 消息回显结果 |
+
+页面数据（服务端渲染，见 `PortalController.index`）：
+
+- **我的申请**：本人全部访问申请，含待审批 / 已批准 / 已驳回计数。
+- **我的 Key**：本人名下 Key（打码明文 + 复制入口）。`owner_id` 为空的 Key 不会出现在这里（归属查询按 `owner_id = 本人 id`）。
+- **模型选项**：当前后端池配置中可用的 `default_model` 列表。
+
+### 7.3 提交申请的规则
+
+- `model` 为空（未选且未填）→ flash「请选择或填写要使用的模型」，不入库；模型值仅做首尾空白裁剪。
+- `purpose` 为空按「未说明」入库，不阻断提交。
+- 同一模型已有待审批单时重复提交 → flash 重复提交提示（`IllegalStateException`），不产生重复单。
+- 提交成功 → flash「申请已提交，等待管理员审批」。flash 消息经会话一次性读取并清除。
+
+### 7.4 与管理员侧的闭环
+
+用户在门户提交申请 → 管理员在 `/admin/requests` 审批（见 6.2「访问申请」）→ 批准后自动为该用户生成 `sk-ac-*` Key（`owner_id` 挂该用户），用户回到门户「我的 Key」即可看到打码明文与复制入口，用该 Key 调 `/v1/chat/completions` 等 OpenAI 兼容端点（第 3 章）。
+
+**隐私边界**：门户不向用户暴露任何权重字段——Key 的 `weight` / `level`、用户的 `weight` 均不出现在门户视图数据里（需求 8）。Key 明文只在管理员批准的那一刻回显过一次，此后门户只能看到打码值。
+
+---
+
+## 8. 管理 HTTP 接口
+
+### 8.1 健康探针
 
 ```
 GET /healthz
@@ -621,7 +666,7 @@ GET /healthz
 {"status": "ok"}
 ```
 
-### 7.2 当前登录者
+### 8.2 当前登录者
 
 ```
 GET /admin/me
@@ -642,7 +687,7 @@ GET /admin/me
 
 未登录返回 401。
 
-### 7.3 管理页面路由（需管理员会话 Cookie）
+### 8.3 管理页面路由（需管理员会话 Cookie）
 
 以下路由除 `/admin/login`、`/admin/sso/callback`、`/admin/logout`、`/admin/forbidden` 外均需管理员会话。页面请求未登录时 302 到 `/admin/login`；已登录但非管理员时 302 到 `/admin/forbidden`。
 
@@ -717,13 +762,13 @@ GET /admin/me
 | GET | `/admin/sso/callback` | 认证系统回调（`?code=...`） |
 | GET | `/admin/logout` | 登出：JWT 黑名单 + 清 Cookie |
 
-### 7.4 布尔值解析规则
+### 8.4 布尔值解析规则
 
 表单布尔字段（`enabled`）的解析（`parseBool`）：`null` → 不修改该字段；`"1"` / `"true"` / `"on"` / `"yes"` → true；其余非空值 → false。
 
 **注意**：本系统没有「新建接口收 enabled」的路径——新建 Key / 后端 / 管理员时 `enabled` 不参与，一律按默认值落库（启用）。因此「未勾选→false」只发生在**更新接口显式传入 `enabled=false`** 时。HTML checkbox 未勾选时不提交字段，更新接口对 `enabled` 只在显式传入值时生效。
 
-### 7.5 操作结果回显（?message= 横幅）
+### 8.5 操作结果回显（?message= 横幅）
 
 所有管理写操作（新建/修改/删除/启停/健康检查/角色切换）完成后 302 重定向回对应列表页，并附 `?message=<URL 编码的中文结果>`。列表页顶部渲染为横幅，如实回显成功或失败：
 
@@ -734,9 +779,9 @@ GET /admin/me
 
 ---
 
-## 8. 部署注意事项
+## 9. 部署注意事项
 
-### 8.1 单机 / 多机队列驱动选择
+### 9.1 单机 / 多机队列驱动选择
 
 | 部署模式 | `QUEUE_DRIVER` | 协调状态存放 | 适用场景 |
 |---|---|---|---|
@@ -749,7 +794,7 @@ GET /admin/me
 
 `sync` 为进程内存队列，重启即清空；`database` 把任务写入 `jobs` 表，重启后仍可消费。`jobs` / `failed_jobs` 两张表由应用自带的迁移在启动时统一创建，无需手工执行 DDL。
 
-### 8.2 nginx 反代 SSE 要点
+### 9.2 nginx 反代 SSE 要点
 
 SSE 流式响应（`/v1/**` 的 `text/event-stream`）必须关闭代理缓冲，否则响应会被 nginx 缓冲后一次性发送，客户端无法实时接收。
 
@@ -779,7 +824,7 @@ location / {
 - **`proxy_read_timeout` / `proxy_send_timeout`**：要大于「单次 Retry-After 上限 + 单次生成耗时」，否则长生成会被 nginx 掐断。
 - 网关自身对 SSE 响应额外附加 `Cache-Control: no-cache` 与 `X-Accel-Buffering: no` 头（后者是 nginx 专用指令，告知 nginx 不缓冲该响应）。
 
-### 8.3 Blade 模板运行时编译需 jdk.compiler
+### 9.3 Blade 模板运行时编译需 jdk.compiler
 
 管理后台页面使用 Blade 模板（`jblade` 引擎），**模板在运行时编译**。因此部署包的 jlink 定制 JRE **必须包含 `jdk.compiler` 模块**，否则后台页面会报错（无法编译模板）。
 
@@ -789,7 +834,7 @@ location / {
 jlink --add-modules jdk.compiler,java.base,... --output runtime
 ```
 
-### 8.4 生产必设凭证
+### 9.4 生产必设凭证
 
 | 变量 | 说明 |
 |---|---|
@@ -799,7 +844,7 @@ jlink --add-modules jdk.compiler,java.base,... --output runtime
 
 **启动自检**：应用启动时检查 `jaravel.key` 与 `app.jwt.secret` 是否仍为配置文件里的默认占位值（`please-set-JARAVEL_KEY-in-production` / `change-me-in-production-32-bytes-min!!`）或空值。命中时输出告警日志，提示用 `openssl rand -hex 32` 生成真实随机值并经环境变量注入（只告警不阻断——本地开发用默认值跑通流程是合理场景）。生产部署务必消除该告警。
 
-### 8.5 部署包结构（Windows）
+### 9.5 部署包结构（Windows）
 
 ```
 ai-api-center-部署包-20261125\
@@ -814,11 +859,11 @@ ai-api-center-部署包-20261125\
 
 启动需**管理员权限**（监听 80 端口）。`start.bat` 按自身位置定位各组件，解压位置可任意（建议不带空格）。
 
-### 8.6 数据备份
+### 9.6 数据备份
 
 备份 `data\` 目录（一个 SQLite 文件）即可；恢复时整个目录换回并重启。升级用新版部署包解压到**同一目录**覆盖（先 `stop.bat` 停服务）；`data\ai-api-center.db` 会保留，表结构变更由启动时的迁移自动完成。
 
-### 8.7 常见问题
+### 9.7 常见问题
 
 - **`/v1` 返回 400「缺少 x-session-id」**：这是旧版本的行为，新版已放宽——不携带 `x-session-id` 的请求按普通 OpenAI 网关处理。若仍出现 400，说明服务器上跑的还是旧 jar。
 - **`/v1` 返回 429 且没有 Retry-After**：请求没带 `x-session-id` 且当时所有后端槽位已满，属正常快速失败（`X-Queue-Reason: backend_full`），稍后重试即可。

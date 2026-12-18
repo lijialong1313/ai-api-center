@@ -1,5 +1,6 @@
 package com.weacsoft.aiApiCenter;
 
+import com.weacsoft.aiApiCenter.app.model.ApiKey;
 import com.weacsoft.aiApiCenter.app.scheduler.AdmissionScheduler;
 import com.weacsoft.aiApiCenter.app.scheduler.AdmissionState;
 import com.weacsoft.aiApiCenter.app.service.ApiKeyService;
@@ -58,6 +59,11 @@ class AdmissionConcurrencyTest {
 
     @BeforeEach
     void reset() {
+        // 测试库是持久化 SQLite，跨测试/跨运行会残留历史 api_keys。公平闸门按
+        // 「所有 schedulable key 的权重之和」分配份额，残留 key 会污染分母，导致
+        // 单 key 测试（本类）的权重份额被稀释、decide 被 fairness 误拒。
+        // 每个用例前清空 api_keys，让公平配额只在「本用例创建的 key」之间计算。
+        ApiKey.self().newQuery().delete();
         state.reset();
         // 公平闸门是跨测试共享的全局状态（AdmissionScheduler 单例持有），
         // 不在每个测试前清零的话，前序测试累计的 servedTotal 会按配额制压制本测试

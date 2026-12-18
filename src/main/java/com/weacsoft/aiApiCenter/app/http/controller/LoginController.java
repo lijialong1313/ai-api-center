@@ -100,8 +100,16 @@ public class LoginController {
             Auth.login(user, "admin");
             String token = Auth.token("admin");
 
-            String target = (user.isAdmin() || provisionService.matchesAdminRole(ssoUser))
-                    ? "/admin" : "/admin/forbidden";
+            String target;
+            if (user.isAdmin() || provisionService.matchesAdminRole(ssoUser)) {
+                target = "/admin";
+            } else if (!user.isActive()) {
+                target = "/admin/forbidden";
+            } else {
+                // 普通用户：门户申请页（原先跳 /admin/forbidden 是死胡同，
+                // 用户看不到任何自助入口）
+                target = "/portal";
+            }
 
             log.info("[sso] 登录成功: staffNo={}, name={}, 管理员={}",
                     user.getStaffNo(), user.getName(), user.isAdmin());
