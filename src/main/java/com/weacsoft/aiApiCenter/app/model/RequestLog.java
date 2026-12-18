@@ -18,8 +18,9 @@ import java.util.List;
  * {@code abandoned=true} 即「排队了但没用」。表带 deleted_at/updated_at 列
  * （jaravel 软删除默认启用，purgeExpired 的 UPDATE 会同时写这两列），清理仍走物理 delete。
  * <p>
- * outcome 取值：ADMITTED（放行）/ REJECTED（准入拒绝）/ QUEUE_ABANDONED（排队后放弃）/
- * FORWARD_ERROR（转发失败）/ ILLEGAL_NO_SESSION（不带 session-id）。
+ * outcome 取值：ADMITTED（放行）/ REJECTED（准入拒绝）/ QUEUE_ABANDONED（排队后放弃，
+ * 保留给未来按 outcome 细分的统计——当前网关从不写该值，「排队了但没用」唯一口径是
+ * {@link #abandoned} 标志位）/ FORWARD_ERROR（转发失败）/ ILLEGAL_NO_SESSION（不带 session-id）。
  */
 @Repository
 @Table(name = "request_logs")

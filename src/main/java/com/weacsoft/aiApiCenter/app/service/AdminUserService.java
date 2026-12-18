@@ -118,6 +118,9 @@ public class AdminUserService {
      * <p>
      * 姓名与部门在该用户下次统一身份认证登录时会被认证系统返回的值覆盖
      * （组织信息以认证系统为准）。
+     * <p>
+     * <b>不带最后管理员守卫</b>：面向批量运维脚本（可停用任意账号）。
+     * 后台 HTTP 写路径必须走 {@link #updateGuarded}，守卫在控制器层统一生效。
      *
      * @param id      主键
      * @param name    姓名，null=不改
@@ -207,6 +210,9 @@ public class AdminUserService {
 
     /**
      * 切换 admin / user。
+     * <p>
+     * 与 {@link #setEnabled} 同样<b>不带守卫</b>（守卫统一在控制器层走
+     * {@link #updateGuarded}）。后台 HTTP 路径请使用带守卫的 updateGuarded。
      *
      * @return 切换后的账号；账号不存在返回 {@code null}
      */

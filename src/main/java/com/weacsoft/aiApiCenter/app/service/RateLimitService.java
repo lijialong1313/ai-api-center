@@ -60,6 +60,16 @@ public class RateLimitService {
     static class WindowEntry {
         final long timestampNanos;
         volatile long tokens;
+        /**
+         * 是否已被窗口清理（evict）移除。
+         * <p>
+         * 长请求（LLM 生成常超 60 秒）完成时，其预占条目可能已被后续请求的
+         * {@link #evictExpiredLocked} 移除——此时条目 tokens 仍为 0，只扣了 0。
+         * 若 {@link #recordUsage} 回填时不区分条目是否已出窗，真实 token 会加进
+         * windowTokens 却永远等不到对应的扣除，窗口累计单调膨胀，TPM 最终恒 429。
+         * 回填前检查本标志：已出窗的条目不再累加窗口 token（该请求归属旧窗口）。
+         */
+        volatile boolean evicted;
 
         WindowEntry(long timestampNanos) {
             this.timestampNanos = timestampNanos;
@@ -217,13 +227,18 @@ public class RateLimitService {
      * @param quotaTokens 该 Key 的日配额（>0 才累计日配额）
      */
     public void recordUsage(RateLimitResult result, Long keyId, int totalTokens, int quotaTokens) {
-        // ① 窗口回填：真实 token 写入预占条目并累加窗口累计
+        // ① 窗口回填：真实 token 写入预占条目并累加窗口累计。
+        // 条目已被 evict 出窗时不再累加窗口 token：长请求（>60s）完成时条目已随旧窗口
+        // 被移除（移除时 tokens 仍为 0），此时回填会令 windowTokens 只加不扣、单调膨胀，
+        // TPM 最终恒 429。RPM 计数不受影响——条目数已减少，本就不该再计入新窗口。
         if (result != null && result.entry() != null) {
             WindowState window = windows.get(keyId);
             if (window != null && totalTokens > 0) {
                 synchronized (window) {
-                    result.entry().tokens = totalTokens;
-                    window.windowTokens += totalTokens;
+                    if (!result.entry().evicted) {
+                        result.entry().tokens = totalTokens;
+                        window.windowTokens += totalTokens;
+                    }
                 }
             }
         }
@@ -292,6 +307,7 @@ public class RateLimitService {
             if (e.timestampNanos < cutoff) {
                 it.remove();
                 window.windowTokens -= e.tokens;
+                e.evicted = true;   // 标记已出窗：recordUsage 回填时据此跳过窗口累加
             } else {
                 break;   // 队列按时间有序，遇到未过期条目即停
             }

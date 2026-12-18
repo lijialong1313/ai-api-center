@@ -53,9 +53,12 @@ public class DatabaseQueueWiring {
                 properties.getPollIntervalMs(),
                 properties.getWorkerThreads()
         );
-        if (properties.isAutoStart()) {
-            worker.start();
-        }
+        // 无条件启动：本类声明的 worker Bean 以 @ConditionalOnMissingBean 抑制了
+        // vendor QueueDatabaseAutoConfiguration 自带的同名 Bean，而 vendor 侧的
+        // databaseQueueWorker 同样只在 isAutoStart() 为真时 start——两边都不启动，
+        // jobs 表只进不出（QUEUE_DRIVER=database 时任务永久滞留）。
+        // start() 内部有 volatile running 幂等标志，重复调用安全。
+        worker.start();
         return worker;
     }
 }

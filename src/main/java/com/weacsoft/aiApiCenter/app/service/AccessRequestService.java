@@ -65,8 +65,13 @@ public class AccessRequestService {
         }
         // 一次 create 即带 owner_id（单条 save 落库），消除「先建 Key 再 patch owner」
         // 的孤儿窗口——中途崩溃不会再留下无主 Key。
-        ApiKeyService.CreatedKey created = apiKeyService.create(
-                "user-" + req.getUserId() + "-" + req.getModel(), 1, 0, 1, req.getUserId());
+        // label 截到列宽（api_keys.label string(128)）：model 来自用户自由输入，
+        // 超长会撞 SQLite 约束 / MySQL 严格模式报错。
+        String label = "user-" + req.getUserId() + "-" + req.getModel();
+        if (label.length() > 128) {
+            label = label.substring(0, 128);
+        }
+        ApiKeyService.CreatedKey created = apiKeyService.create(label, 1, 0, 1, req.getUserId());
         ApiKey key = created.key();
         req.setStatus(AccessRequest.STATUS_APPROVED);
         req.setApiKeyId(key != null ? key.getId() : null);

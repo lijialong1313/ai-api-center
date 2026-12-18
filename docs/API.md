@@ -146,6 +146,12 @@ java -jar target/ai-api-center.jar
 | `BOOTSTRAP_ADMIN_STAFF_NO` | `2019095` | 启动时确保存在的管理员工号；留空关闭 | 改为实际管理员工号 |
 | `BOOTSTRAP_ADMIN_NAME` | （空） | 该工号的显示名称，留空使用工号 | 按需 |
 | `RETRY_AFTER_MAX_SECONDS` | `600` | 忙时 Retry-After 上限（秒） | 按实际排队时长调整 |
+| `RETRY_MAX_ATTEMPTS` | `2` | 上游转发失败重试次数（0=不重试），详见 §6.3 | 按上游稳定性调整 |
+| `RETRY_BASE_BACKOFF_MILLIS` | `500` | 重试退避基数（毫秒），指数退避，详见 §6.3 | 一般无需改 |
+| `RESPONSE_CACHE_ENABLED` | `true` | 响应缓存总开关，详见 §6.4 | 生产保持 `true` |
+| `RESPONSE_CACHE_MAX_ENTRIES` | `500` | 响应缓存容量上限（条） | 按内存调整 |
+| `RESPONSE_CACHE_TTL_SECONDS` | `3600` | 响应缓存条目 TTL（秒） | 按缓存价值调整 |
+| `FORWARD_TIMEOUT` | `1800000` | 转发超时（毫秒），默认 30 分钟 | 一般无需改 |
 
 ### 2.4 本地配置
 
@@ -332,7 +338,7 @@ curl http://127.0.0.1:8090/v1/models \
 | 状态码 | 触发条件 | 响应头 | 响应体 message | 客户端行为 |
 |---|---|---|---|---|
 | **401** | 缺少 `Authorization` 头；或 Key 无效/已停用 | — | `缺少 Authorization: Bearer <api-key>` 或 `API Key 无效或已停用` | 检查 Key 是否正确、是否被停用 |
-| **403** | Key 已停用（终态；双层权重下 `weight=0` 不再触发 403，仅影响份额） | — | `该 API Key 已停用或权重为 0` | 不重试，联系管理员 |
+| **403** | Key 已停用（终态；双层权重下 `weight=0` 不再触发 403，仅影响份额） | — | `该 API Key 已停用` | 不重试，联系管理员 |
 | **429** | 匿名请求（无 `x-session-id`）且后端槽位已满或等级不足；或触发配额/限速（RPM/TPM/日配额，见 §6.2） | `X-Queue-Reason`；限速时另有 `Retry-After` | `所有后端繁忙，请稍后重试` 或限速提示 | 槽位满自行退避；限速按 Retry-After 重试 |
 | **503** | 携带 `x-session-id` 的请求忙时 | `Retry-After`（秒）、`X-Queue-Reason` | `排队中，请按 Retry-After 重试` | 按 Retry-After 秒数重试 |
 | **502** | 转发到后端失败（构造请求失败或上游不可达） | — | `构造转发请求失败` 或 `转发到后端失败：<backendId>` | 稍后重试或检查后端 |
@@ -494,7 +500,7 @@ def call_gateway(url, headers, body, max_retries=30):
 
 **兜底语义**：上游未返回 usage（如旧版 vLLM）或格式异常时，记账为 0 token——**绝不阻断主流程**，与日志「写失败静默」原则一致。
 
-**管理后台**：7 天统计页（`/admin/stats`）新增「总 token 消耗」聚合列（prompt + completion 求和），按日展示。
+**管理后台**：7 天统计页（`/admin/stats`）新增「总 token 消耗」聚合列（prompt + completion 求和），窗口内总量展示（非按日分组）。
 
 ### 6.2 每 Key 配额与限速
 
@@ -506,7 +512,7 @@ def call_gateway(url, headers, body, max_retries=30):
 | `tpm_limit` | 每分钟 token 数上限（60 秒滑动窗口） | 不限 | 429 + `Retry-After: 60` |
 | `quota_tokens` | 当日 token 总配额（prompt + completion 累计） | 不限 | 429 + `Retry-After: 3600` |
 
-**检查顺序**：RPM → TPM → 日配额。任一超限即拒绝，响应体复用现有 429 格式（`{"error":{"message":"...","type":"rate_limited","code":"..."}}`），`code` 取值为 `rpm_exceeded` / `tpm_exceeded` / `quota_exceeded`。
+**检查顺序**：RPM → TPM → 日配额。任一超限即拒绝，响应体复用现有 429 格式（`{"error":{"message":"...","type":"rate_limited","code":"..."}}`），`code` 取值为 `rpm` / `tpm` / `quota`（与 `X-Queue-Reason` 头一致）。
 
 **计数语义**：
 - RPM 在检查通过时**预占**一个名额（在途请求也被计数），避免并发请求绕过上限。
@@ -782,7 +788,7 @@ GET /admin/me
 }
 ```
 
-未登录返回 401。
+未登录（无任何有效会话）返回 401；已登录但非管理员（role=user）会被 `RequireAdmin` 拦截，302 到 `/admin/forbidden`（页面请求）或 302 到 `/admin/forbidden`（JSON 请求同样走重定向语义，见 §9.3）。
 
 ### 9.3 管理页面路由（需管理员会话 Cookie）
 
@@ -867,7 +873,7 @@ GET /admin/me
 
 ### 9.5 操作结果回显（?message= 横幅）
 
-所有管理写操作（新建/修改/删除/启停/健康检查/角色切换）完成后 302 重定向回对应列表页，并附 `?message=<URL 编码的中文结果>`。列表页顶部渲染为横幅，如实回显成功或失败：
+所有管理写操作（新建/修改/删除/启停/健康检查/角色切换）完成后 302 重定向回对应列表页，并附 `?message=<URL 编码的中文结果>`。列表页顶部渲染为横幅，如实回显成功或失败。例外：**新建 Key / 重新生成 / 批准申请**产生的明文 Key 不进 URL（避免泄露到浏览器历史/访问日志/Referer），改经会话一次性带回（`flash_message`），列表页读取即清除：
 
 - 成功示例：`后端已创建`、`后端已更新`、`状态已切换`、`后端已删除`、`已删除`、`后端已更新`。
 - 失败示例：`Key 不存在或删除失败`、`后端不存在或删除失败`、`删除被拒绝：不能删除最后一个可用管理员`、`更新被拒绝：账号不存在，或不能停用/降权最后一个可用管理员`、`切换被拒绝：不能降权最后一个可用管理员`、`操作被拒绝：不能停用最后一个可用管理员`。

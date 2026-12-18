@@ -124,7 +124,7 @@ public class BackendLatencyModel {
             });
         }
         if (log.isDebugEnabled()) {
-            log.debug("[latency] backend={} bucket={} est={} estTokens={}ms 预测={}ms",
+            log.debug("[latency] backend={} bucket={} estTokens={} estMillis={}ms 预测={}ms",
                     backendId, bucket, estTokens, actualMillis, predictedMs);
         }
     }

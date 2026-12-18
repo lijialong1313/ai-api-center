@@ -31,8 +31,8 @@ public class Migration_2026_12_17_000004_CreateRequestLogsTable implements Migra
     public void up(Schema schema) {
         schema.create(TABLE, table -> {
             table.id();
-            table.bigInteger("api_key_id").nullable().index();
-            table.bigInteger("owner_id").nullable().index();
+            table.bigInteger("api_key_id").nullable();
+            table.bigInteger("owner_id").nullable();
             table.string("key_hash", 128).nullable();
             table.string("session_id", 128).nullable();
             table.string("outcome", 24).notNull().index();
@@ -50,6 +50,8 @@ public class Migration_2026_12_17_000004_CreateRequestLogsTable implements Migra
             table.index("created_at");
             // vendor 列级 .index() 是 no-op。按 api_key_id/owner_id/outcome 聚合统计（需求 6）
             // 必须 Blueprint 级建索引，否则每轮 stats() 全表扫描。
+            // owner_id 另为 BigInteger：指向 admin_users.id（bigIncrements，BIGINT 列），
+            // integer 类型在 MySQL 严格模式下与 JOIN/比较语义存在窄化风险。
             table.index("api_key_id");
             table.index("owner_id");
             table.index("outcome");

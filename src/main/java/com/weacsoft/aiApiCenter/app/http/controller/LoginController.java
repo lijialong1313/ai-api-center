@@ -85,7 +85,15 @@ public class LoginController {
         }
         String redirectUri = request.session(SsoService.SESSION_REDIRECT_URI);
         if (redirectUri == null || redirectUri.isBlank()) {
-            redirectUri = resolveRedirectUri(request);
+            // 会话中的 redirect_uri 丢失（会话过期/被清/换实例）：此时重新推导的值
+            // 可能与授权时不一致，IdP 校验 redirect_uri 不匹配会导致换 token 恒失败
+            // 且用户无从自查。宁可显式失败让用户重新发起登录，也不静默重推导。
+            // 例外：显式配置了 redirect_uri 时，配置值恒定、与授权时必然一致，可安全回退。
+            String configured = ssoProperties.getRedirectUri();
+            if (configured == null || configured.isBlank()) {
+                return failPage("登录会话已过期或丢失，请重新发起登录");
+            }
+            redirectUri = configured;
         }
 
         try {
@@ -103,8 +111,6 @@ public class LoginController {
             String target;
             if (user.isAdmin() || provisionService.matchesAdminRole(ssoUser)) {
                 target = "/admin";
-            } else if (!user.isActive()) {
-                target = "/admin/forbidden";
             } else {
                 // 普通用户：门户申请页（原先跳 /admin/forbidden 是死胡同，
                 // 用户看不到任何自助入口）

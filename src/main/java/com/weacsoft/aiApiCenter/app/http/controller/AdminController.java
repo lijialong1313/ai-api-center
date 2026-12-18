@@ -494,8 +494,12 @@ public class AdminController {
 
     // ==================== 访问申请审批（需求 2/5） ====================
 
-    /** 申请列表页（管理员审批）。 */
+    /** 申请列表页（管理员审批）。批准成功后新 Key 明文经会话一次性带回（不进 URL，避免泄露到浏览器历史/访问日志/Referer）。 */
     public Response requests(Request request) {
+        String message = request.session(SESSION_FLASH_MESSAGE);
+        if (message != null && !message.isBlank()) {
+            request.removeSessionAttribute(SESSION_FLASH_MESSAGE);
+        }
         List<AccessRequest> pending = accessRequestService.listPending();
         List<AccessRequest> all = accessRequestService.listAll();
         return ResponseBuilder.view("admin.requests", ResponseBuilder.map(
@@ -504,12 +508,12 @@ public class AdminController {
                 "pending", pending,
                 "all", all,
                 "models", accessRequestService.availableModels(),
-                "message", request.query("message"),
+                "message", message != null ? message : request.query("message"),
                 "active", "requests"
         ));
     }
 
-    /** 批准申请：生成 API Key 挂 owner。 */
+    /** 批准申请：生成 API Key 挂 owner。新 Key 明文只经会话一次性带回，不进 URL。 */
     public Response approveRequest(Request request) {
         Long id = parseLong(request.input("id"));
         if (id == null) {
@@ -520,11 +524,11 @@ public class AdminController {
         String note = request.input("reviewNote");
         String plaintext = accessRequestService.approve(id, reviewerId, note);
         if (plaintext == null) {
-            return ResponseBuilder.redirect("/admin/requests?message="
-                    + urlEncode("申请不存在或已处理"));
+            request.putSession(SESSION_FLASH_MESSAGE, "申请不存在或已处理");
+            return ResponseBuilder.redirect("/admin/requests");
         }
-        return ResponseBuilder.redirect("/admin/requests?message="
-                + urlEncode("已批准，新 Key：" + plaintext));
+        request.putSession(SESSION_FLASH_MESSAGE, "已批准，新 Key（仅显示一次，请立即复制）：" + plaintext);
+        return ResponseBuilder.redirect("/admin/requests");
     }
 
     /** 驳回申请。 */
@@ -556,18 +560,24 @@ public class AdminController {
         ));
     }
 
-    /** 调整用户权重（0-9）。 */
+    /** 调整用户权重（0-9）。非法 weight 按 400 拒绝，不静默钳制；id 不存在如实提示。 */
     public Response updateUserWeight(Request request) {
         Long id = parseLong(request.input("id"));
-        Integer weight = parseIntOrNull(request.input("weight"));
         if (id == null) {
             return ResponseBuilder.error(400, "缺少 id");
         }
-        if (weight != null) {
-            weight = UserAdminService.clampWeight(weight);
+        String weightRaw = request.input("weight");
+        if (weightRaw == null || weightRaw.isBlank()) {
+            return ResponseBuilder.error(400, "缺少 weight");
         }
-        userAdminService.updateUserWeight(id, weight);
-        return ResponseBuilder.redirect("/admin/users-manage?message=" + urlEncode("权重已更新"));
+        Integer weight = parseIntOrNull(weightRaw);
+        if (weight == null) {
+            return ResponseBuilder.error(400, "权重必须为整数");
+        }
+        weight = UserAdminService.clampWeight(weight);
+        AdminUser updated = userAdminService.updateUserWeight(id, weight);
+        String msg = updated != null ? "权重已更新" : "用户不存在";
+        return ResponseBuilder.redirect("/admin/users-manage?message=" + urlEncode(msg));
     }
 
     // ==================== 用量统计（需求 6/7） ====================
@@ -609,15 +619,24 @@ public class AdminController {
         ));
     }
 
-    /** 写入设置（upsert）。 */
+    /** 写入设置（upsert）。仅允许已知设置键（Setting.KEY_*），拒绝任意键写入。 */
     public Response saveSetting(Request request) {
         String key = request.input("key");
         String value = request.input("value");
         if (key == null || key.isBlank()) {
             return ResponseBuilder.error(400, "缺少 key");
         }
+        if (!isKnownSettingKey(key.trim())) {
+            return ResponseBuilder.error(400, "未知设置键: " + key);
+        }
         settingService.put(key, value == null ? "" : value, null, null);
         return ResponseBuilder.redirect("/admin/settings?message=" + urlEncode("设置已保存"));
+    }
+
+    /** 设置键白名单：与 SettingService / Setting 暴露的已知键一致 */
+    private static boolean isKnownSettingKey(String key) {
+        return com.weacsoft.aiApiCenter.app.model.Setting.KEY_GPU_FAIL_THRESHOLD.equals(key)
+                || com.weacsoft.aiApiCenter.app.model.Setting.KEY_GPU_HEALTH_INTERVAL.equals(key);
     }
 
     /** 手动触发一次健康巡检。 */

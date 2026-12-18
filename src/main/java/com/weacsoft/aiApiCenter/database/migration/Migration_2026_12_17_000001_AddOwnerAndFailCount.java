@@ -21,8 +21,13 @@ public class Migration_2026_12_17_000001_AddOwnerAndFailCount implements Migrati
     @Override
     public void up(Schema schema) {
         if (schema.hasTable("api_keys") && !schema.hasColumn("api_keys", "owner_id")) {
+            // owner_id 用 bigInteger：指向 admin_users.id（bigIncrements，BIGINT 列），
+            // integer 类型在 MySQL 严格模式下与 JOIN/比较语义存在窄化风险。
+            // 列级 .index() 在 vendor 0.1.3 是 no-op（ColumnDefinition 只置标志，
+            // Schema.create 只执行 blueprint.indexCommands），故此处不依赖它建索引；
+            // 幂等由 hasColumn 守卫保证：owner_id 已存在（含已建索引）时整块跳过。
             schema.table("api_keys", table ->
-                    table.integer("owner_id").nullable().index());
+                    table.bigInteger("owner_id").nullable().index());
         }
         if (schema.hasTable("admin_users") && !schema.hasColumn("admin_users", "weight")) {
             schema.table("admin_users", table ->

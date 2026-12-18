@@ -268,6 +268,13 @@ public class AdmissionScheduler {
             if (!state.tryAcquire(requestId, null, 0, chosen.getBackendId(), estTokens)) {
                 return Decision.reject(0, "槽位竞争失败");
             }
+            // 与 decide 第 6 步一致：登记预测服务时长，供释放时与实测对照驱动自校正。
+            // 此前匿名路径漏登记，predictedMillis 恒 0，release 时跳过校正因子更新，
+            // 匿名流量占大头时延迟模型的 k 长期不校正。
+            if (estTokens > 0 && latencyModel != null) {
+                long predicted = latencyModel.estimateServiceMillis(chosen.getBackendId(), estTokens);
+                state.recordPrediction(requestId, predicted);
+            }
             return Decision.admit(chosen, requestId);
         }
     }

@@ -113,8 +113,10 @@ public final class TokenUsageParser {
                 }
                 if (usageBody != null) {
                     TokenUsage parsed = extract(usageBody);
-                    // usage 帧之后不应再有更晚的 usage；但逐帧覆盖保证取到最后一个
-                    if (parsed.total() > 0 || last == TokenUsage.ZERO) {
+                    // usage 帧之后不应再有更晚的 usage；但逐帧覆盖保证取到最后一个。
+                    // 「last 是否仍为兜底值」必须按值比较（TokenUsage 是 record，== 只在
+                    // 同一引用时成立；parsed 可能是新对象，引用比较会漏更新）。
+                    if (parsed.total() > 0 || (last.promptTokens() == 0 && last.completionTokens() == 0)) {
                         last = parsed;
                     }
                 }

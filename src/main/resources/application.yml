@@ -1,13 +1,11 @@
 spring:
   application:
     name: ai-api-center
+  # 连接池：实际由 config/DatabaseConfig.java 手工创建 Druid 池（gaarason 要求），
+  # 不读取 spring.datasource.hikari.* —— 这里只保留 url / driver 供其取值。
   datasource:
-    type: com.zaxxer.hikari.HikariDataSource
     driver-class-name: org.sqlite.JDBC
     url: jdbc:sqlite:${APP_DB_PATH:data/ai-api-center.db}
-    hikari:
-      maximum-pool-size: 10
-      connection-test-query: SELECT 1
   mvc:
     throw-exception-if-no-handler-found: false
   config:

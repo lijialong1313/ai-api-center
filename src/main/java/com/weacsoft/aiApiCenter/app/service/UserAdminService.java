@@ -7,6 +7,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -85,7 +86,14 @@ public class UserAdminService {
         return saved;
     }
 
-    /** 有效权重 = user.weight + key.weight（需求 8 求和） */
+    /**
+     * 有效权重 = user.weight + key.weight（需求 8 双层求和）。
+     * <p>
+     * 两层各自已钳 [0,9]（{@link #clampWeight}），和的最大值为 18——与调度权威路径
+     * {@code SchedulerConfigCache.reload()} 的 {@code Math.min(18, kw+uw)} 口径一致。
+     * 注意：此方法只做「求和」不再钳到 [0,9]——若把和钳到 9，展示值会与调度器实际
+     * 使用的权重不符（调度按 [0,18] 份额分配）。
+     */
     public int effectiveWeight(ApiKey key) {
         if (key == null) {
             return 0;
@@ -96,7 +104,7 @@ public class UserAdminService {
             AdminUser owner = AdminUser.findById(key.getOwnerId());
             uw = owner != null ? owner.effectiveWeight() : 0;
         }
-        return clampWeight(kw + uw);
+        return Math.max(0, kw + uw);
     }
 
     /** 权重钳制到 0-9 */
@@ -118,12 +126,22 @@ public class UserAdminService {
         return listUsers().stream().map(UserBrief::from).toList();
     }
 
-    /** 用户→Key 映射（需求 5：管理员从用户看其 Key） */
+    /**
+     * 用户→Key 映射（需求 5：管理员从用户看其 Key）。
+     * <p>
+     * 一次 IN 查询取回全部 Key 后内存分组，避免逐用户 byOwner 的 N+1 查询
+     * （用户页每次渲染都走这里；用户数 × 每用户一次查询在 MySQL 下明显放大延迟）。
+     */
     public Map<Long, List<ApiKey>> keysByUser() {
         Map<Long, List<ApiKey>> map = new HashMap<>();
         for (AdminUser u : listUsers()) {
-            map.put(u.getId(), ApiKey.byOwner(u.getId()));
+            map.put(u.getId(), new ArrayList<>());
         }
+        ApiKey.self().newQuery()
+                .where("owner_id", "in", map.keySet())
+                .get()
+                .toObjectList()
+                .forEach(k -> map.get(k.getOwnerId()).add(k));
         return map;
     }
 }

@@ -123,7 +123,10 @@ public class StatsService {
                 u.admitted++;
             } else if (RequestLog.OUTCOME_ILLEGAL_NO_SESSION.equals(r.getOutcome())) {
                 u.illegal++;
-            } else if (Boolean.TRUE.equals(r.getAbandoned())) {
+            }
+            // abandoned 是独立标志位（与 outcome 分支无关）：与 stats() 口径一致，
+            // 任何 outcome 的记录只要 abandoned=true 都计入。
+            if (Boolean.TRUE.equals(r.getAbandoned())) {
                 u.abandoned++;
             }
         }

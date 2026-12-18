@@ -47,6 +47,10 @@ public class ResponseCacheService {
     private record Entry(byte[] body, long writtenAtMillis) {
     }
 
+    /** 键计算专用 JSON 解析器（ObjectMapper 线程安全，全局共享，避免每请求新建） */
+    private static final com.fasterxml.jackson.databind.ObjectMapper KEY_MAPPER =
+            new com.fasterxml.jackson.databind.ObjectMapper();
+
     /** LRU Map：accessOrder=true，get 即「触摸」，put 触发 removeEldestEntry 淘汰 */
     private final LinkedHashMap<String, Entry> cache;
 
@@ -163,8 +167,7 @@ public class ResponseCacheService {
             return null;
         }
         try {
-            com.fasterxml.jackson.databind.JsonNode root =
-                    new com.fasterxml.jackson.databind.ObjectMapper().readTree(bodyJson);
+            com.fasterxml.jackson.databind.JsonNode root = KEY_MAPPER.readTree(bodyJson);
             StringBuilder canonical = new StringBuilder();
             appendField(canonical, root, "model");
             appendField(canonical, root, "messages");

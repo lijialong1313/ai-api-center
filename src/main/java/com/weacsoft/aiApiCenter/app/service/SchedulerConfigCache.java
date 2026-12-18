@@ -46,8 +46,12 @@ public class SchedulerConfigCache {
      * 每轮调用）拿到的永远是某一刻完整的快照。原地 clear→逐条填充不是原子操作，
      * 并发读会看到空表/半量表——权重表被误判为空→403，并发上限表缺条目→默认 1，
      * 都会让调度行为瞬间错乱。
+     * <p>
+     * 初始值为 {@code null}（=「从未回源」，而非「已确认无可用 Key」）：
+     * 若以空 Map 起步，{@link #needsReload()} 会把「空表」也当成需要回源，
+     * 无可用 Key 时热路径（每个请求的 isEmpty()/weights()）每轮打库。
      */
-    private volatile Map<Long, WeightEntry> localWeights = Map.of();
+    private volatile Map<Long, WeightEntry> localWeights = null;
 
     /** 本地缓存的加载时间戳，用于 TTL 刷新（多机无 Redis 时靠它感知其他实例的修改） */
     private volatile long loadedAt = 0L;
@@ -72,7 +76,11 @@ public class SchedulerConfigCache {
             }
         }
         // 读一次 volatile 引用即拿到完整快照，遍历期间表不会被换掉（换的是引用，不是内容）。
+        // 防御：needsReload 通过后快照必非 null；invalidateWeights 并发置 null 时兜底空表。
         Map<Long, WeightEntry> snapshot = localWeights;
+        if (snapshot == null) {
+            return Map.of();
+        }
         Map<String, Integer> result = new LinkedHashMap<>();
         snapshot.forEach((id, entry) -> result.put(entry.keyHash(), entry.weight()));
         return result;
@@ -94,6 +102,9 @@ public class SchedulerConfigCache {
             }
         }
         Map<Long, WeightEntry> snapshot = localWeights;
+        if (snapshot == null) {
+            return Map.of();
+        }
         Map<String, Integer> result = new LinkedHashMap<>();
         snapshot.forEach((id, entry) -> result.put(entry.keyHash(), entry.concurrency()));
         return result;
@@ -101,6 +112,11 @@ public class SchedulerConfigCache {
 
     /** 是否为「可用 Key」的权重表为空（用于快速判断有无可调度对象） */
     public boolean isEmpty() {
+        Map<Long, WeightEntry> snapshot = localWeights;
+        if (snapshot != null) {
+            return snapshot.isEmpty();
+        }
+        // 从未回源过：走一次回源再判断（weights() 内部已含回源与快照读取）
         return weights().isEmpty();
     }
 
@@ -117,12 +133,16 @@ public class SchedulerConfigCache {
      */
     public synchronized void invalidateWeights() {
         loadedAt = 0L;
-        localWeights = Map.of();
+        localWeights = null;
     }
 
-    /** 是否需要回源 */
+    /** 是否需要回源：从未回源（null）、被显式失效（loadedAt=0）或超过 TTL */
     private boolean needsReload() {
-        return localWeights.isEmpty() || (System.currentTimeMillis() - loadedAt) > LOCAL_TTL_MS;
+        Map<Long, WeightEntry> snapshot = localWeights;
+        if (snapshot == null) {
+            return true;
+        }
+        return (System.currentTimeMillis() - loadedAt) > LOCAL_TTL_MS;
     }
 
     /**

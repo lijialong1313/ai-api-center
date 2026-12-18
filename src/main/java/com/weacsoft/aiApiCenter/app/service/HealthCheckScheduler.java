@@ -18,9 +18,9 @@ import java.util.List;
  *   <li>探测失败 → {@code consecutive_failures+1}，状态 UNHEALTHY；
  *       达到 {@code Setting.gpu.health.fail_threshold}（默认 3）→ {@code enabled=false} 自动下线。</li>
  * </ul>
- * 手动开关（管理员在后台 toggle enabled）与自动状态互不覆盖：
- * 自动下线只写 {@code enabled=false}，管理员手动重新启用后若探测仍失败会再次被压下
- * （这是期望行为——避免管理员反复手动启用一个坏后端）。
+ * 手动开关与自动状态：自动下线只写 {@code enabled=false}；管理员手动重新启用后
+ * 若探测仍失败会再次被压下（避免反复手动启用一个坏后端）。手动停用（enabled=false）
+ * 的后端若探测恢复会被自动重新启用——巡检以「探测结果」为恢复权威（见 {@link #probeAll}）。
  * <p>
  * 探测逻辑复用 {@link BackendPoolService#probe}，零新增 HTTP 代码。
  */

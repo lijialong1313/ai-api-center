@@ -77,6 +77,14 @@ class RateLimitQuotaTest {
     /** 上游收到的请求计数：RPM 用例验证「请求确实到达上游」的次数 */
     private final AtomicInteger upstreamHits = new AtomicInteger();
 
+    /**
+     * 上游 handler 线程池：与 HttpServer 同生命周期，@AfterEach 显式关闭。
+     * <p>
+     * 原先用 {@code Executors.newFixedThreadPool(4)} 默认线程工厂——非守护线程，
+     * 且不 shutdown 就永不退出，JVM 退出被拖住（测试进程挂起风险）。
+     */
+    private java.util.concurrent.ExecutorService upstreamExecutor;
+
     @BeforeEach
     void startUpstream() throws Exception {
         admissionState.reset();
@@ -89,7 +97,12 @@ class RateLimitQuotaTest {
         responseCacheService.setEnabled(false);
         upstreamHits.set(0);
         upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        upstream.setExecutor(Executors.newFixedThreadPool(4));
+        upstreamExecutor = Executors.newFixedThreadPool(4, r -> {
+            Thread t = new Thread(r, "rl-upstream");
+            t.setDaemon(true);   // 守护线程：即使漏 shutdown 也不拖住 JVM 退出
+            return t;
+        });
+        upstream.setExecutor(upstreamExecutor);
         // 上游行为：非流式 JSON，含 usage（prompt=10, completion=5，total=15）。
         // 注册与 HttpServer 创建在同一方法内，避免两个 @BeforeEach 的顺序依赖。
         upstream.createContext("/v1/chat/completions", exchange -> {
@@ -105,9 +118,33 @@ class RateLimitQuotaTest {
         });
         upstream.start();
 
+        // 等待上游套接字真正可接受连接：HttpServer.start() 返回时 bind 已完成，
+        // 但偶发 Windows 上首次连接仍可能 RST（表现为 ConnectException → 网关 502）。
+        // 轻量探测一次（忽略失败，最多重试 10 次 × 50ms），消除该环境性抖动。
+        waitForUpstreamReady();
+
         var pool = backendPoolService.create("rate-limit-gpu", "rate-limit",
                 "http://127.0.0.1:" + upstream.getAddress().getPort(), 8, "/health");
         createdBackendIds.add(pool.getId());
+    }
+
+    /** 轮询等待上游可连接（最多 ~500ms）：消除 HttpServer 启动后首连 RST 的环境抖动 */
+    private void waitForUpstreamReady() {
+        int urlPort = upstream.getAddress().getPort();
+        for (int i = 0; i < 10; i++) {
+            try (java.net.Socket socket = new java.net.Socket()) {
+                socket.connect(new InetSocketAddress("127.0.0.1", urlPort), 100);
+                return;   // 可连接
+            } catch (Exception ignore) {
+                try {
+                    Thread.sleep(50);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+        }
+        // 10 次仍不可连：放弃等待，让测试自然暴露问题（不掩盖故障）
     }
 
     @AfterEach
@@ -118,6 +155,10 @@ class RateLimitQuotaTest {
         responseCacheService.setEnabled(true);
         if (upstream != null) {
             upstream.stop(0);
+        }
+        if (upstreamExecutor != null) {
+            upstreamExecutor.shutdownNow();
+            upstreamExecutor = null;
         }
         createdKeyIds.forEach(id -> apiKeyService.delete(id));
         createdBackendIds.forEach(id -> backendPoolService.delete(id));

@@ -27,7 +27,7 @@ public class Migration_2026_12_17_000003_CreateAccessRequestsTable implements Mi
     public void up(Schema schema) {
         schema.create(TABLE, table -> {
             table.id();
-            table.integer("user_id").notNull().index();
+            table.bigInteger("user_id").notNull().index();
             table.string("model", 128).notNull();
             table.text("purpose").nullable();
             table.string("status", 16).notNull().defaultValue("PENDING").index();
@@ -39,6 +39,8 @@ public class Migration_2026_12_17_000003_CreateAccessRequestsTable implements Mi
             table.softDeletes();
             // vendor 列级 .index() 是 no-op（ColumnDefinition 只置标志，Schema.create 只执行
             // blueprint.indexCommands）。按 user_id / status 聚合查询必须 Blueprint 级建索引。
+            // user_id 用 bigInteger：指向 admin_users.id（bigIncrements，BIGINT 列），
+            // integer 类型在 MySQL 严格模式下与 JOIN/比较语义存在窄化风险。
             table.index("user_id");
             table.index("status");
         });
