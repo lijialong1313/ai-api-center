@@ -14,7 +14,7 @@ import org.springframework.core.env.Environment;
  * 两类告警：
  * <ul>
  *   <li>{@code app.admin.auth-enabled=false} 时提示后台无认证暴露风险；</li>
- *   <li>{@code jaravel.key} / {@code app.jwt.secret} 仍是配置文件里的默认占位值时，
+ *   <li>{@code jaravel.key} / {@code jaravel.jwt.secret} 仍是配置文件里的默认占位值时，
  *       提示会话密钥可被推算（生产必须经环境变量注入真实随机值）。</li>
  * </ul>
  * <p>
@@ -30,14 +30,14 @@ public class StartupSecurityCheck {
     /** application.yml 中 jaravel.key 的默认占位值 */
     private static final String DEFAULT_JARAVEL_KEY = "please-set-JARAVEL_KEY-in-production";
 
-    /** application.yml 中 app.jwt.secret 的默认占位值 */
+    /** application.yml 中 jaravel.jwt.secret 的默认占位值 */
     private static final String DEFAULT_JWT_SECRET = "change-me-in-production-32-bytes-min!!";
 
     @Bean
     public ApplicationRunner adminAuthSafetyNotice(AdminAccessProperties props,
                                                     Environment environment,
                                                     @Value("${jaravel.key:}") String jaravelKey,
-                                                    @Value("${app.jwt.secret:}") String jwtSecret) {
+                                                    @Value("${jaravel.jwt.secret:}") String jwtSecret) {
         return args -> {
             checkSecrets(jaravelKey, jwtSecret);
             enforceProductionSecrets(environment, jaravelKey, jwtSecret);
@@ -75,7 +75,7 @@ public class StartupSecurityCheck {
         log.warn("[security] 检测到默认占位密钥：{}{}。生产环境必须经环境变量注入真实随机值：",
                 weakKey ? "jaravel.key（会话/加密主密钥）" : "",
                 (weakKey && weakJwt) ? " 与 " : "",
-                weakJwt ? "app.jwt.secret（JWT 签名密钥）" : "");
+                weakJwt ? "jaravel.jwt.secret（JWT 签名密钥）" : "");
         log.warn("[security]   JARAVEL_KEY=<openssl rand -hex 32 的输出>");
         log.warn("[security]   JWT_SECRET=<openssl rand -hex 32 的输出>");
     }
