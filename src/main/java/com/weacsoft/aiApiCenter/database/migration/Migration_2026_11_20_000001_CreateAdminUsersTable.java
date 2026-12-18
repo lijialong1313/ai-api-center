@@ -32,6 +32,11 @@ public class Migration_2026_11_20_000001_CreateAdminUsersTable implements Migrat
             // 软删除列：BaseModel 的 softDeleting() 恒为 true，newQuery() 会附加
             // "deleted_at IS NULL"，因此每张继承 BaseModel 的表都必须有这一列。
             table.softDeletes();
+            // vendor 0.1.3 的列级 .unique()/.index() 是 no-op（ColumnDefinition 只置标志，
+            // Schema.create 只执行 blueprint.indexCommands）。唯一约束与查询索引必须用
+            // Blueprint 级方法显式建立，否则 staff_no 既无唯一兜底也无查询索引。
+            table.unique("staff_no");
+            table.index("role");
         });
     }
 

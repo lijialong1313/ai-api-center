@@ -25,6 +25,9 @@ public class AdminUserService {
 
     private static final Logger log = LoggerFactory.getLogger(AdminUserService.class);
 
+    /** 守卫锁：把「最后管理员守卫检查 → 写入」整体串行化，消除 check-then-write 竞态 */
+    private static final Object GUARD_LOCK = new Object();
+
     /** 角色：管理员 */
     public static final String ROLE_ADMIN = "admin";
 
@@ -60,6 +63,25 @@ public class AdminUserService {
         if (AdminUser.findByStaffNo(normalized) != null) {
             log.warn("[admin-user] 学工号已存在，拒绝重复创建: {}", normalized);
             return null;
+        }
+        // staff_no 有唯一约束且 BaseModel 软删除：被删除账号的行仍占用唯一索引。
+        // 预先授权 / SSO  provisioning 重建同名工号时，复用并恢复旧行而不是新插
+        // （否则撞 SQLITE_CONSTRAINT_UNIQUE）。
+        gaarason.database.contract.eloquent.Record<AdminUser, Long> trashedRecord =
+                AdminUser.self().onlyTrashed().where("staff_no", normalized).first();
+        if (trashedRecord != null) {
+            AdminUser revived = trashedRecord.toObject();
+            AdminUser.self().withTrashed().where("id", revived.getId()).restore();
+            revived.setName(name == null || name.isBlank() ? normalized : name.trim());
+            revived.setRole(normalizeRole(role));
+            revived.setRoleName(revived.getRole());
+            revived.setAllRoles(revived.getRole());
+            revived.setEnabled(true);
+            revived.setUpdatedAt(TimestampFill.nowString());
+            AdminUser saved = revived.save();
+            log.info("[admin-user] 恢复已删除账号并重新授权: staffNo={}, role={}",
+                    normalized, saved.getRole());
+            return saved;
         }
 
         AdminUser user = new AdminUser();
@@ -136,15 +158,19 @@ public class AdminUserService {
      * @return 更新后的账号；账号不存在或命中最后管理员守卫返回 {@code null}
      */
     public AdminUser updateGuarded(Long id, String name, String role, Boolean enabled) {
-        AdminUser user = AdminUser.findById(id);
-        if (user == null) {
-            return null;
+        // 守卫检查与写入必须在同一把锁内完成：否则两个并发请求（如同时降权+停用最后管理员）
+        // 都能通过 wouldRemoveLastAdmin 检查，导致系统零管理员、无法再登录后台。
+        synchronized (GUARD_LOCK) {
+            AdminUser user = AdminUser.findById(id);
+            if (user == null) {
+                return null;
+            }
+            if (wouldRemoveLastAdmin(user, role, enabled)) {
+                log.warn("[admin-user] 拒绝把最后一个可用管理员降权/停用: id={}, staffNo={}", id, user.getStaffNo());
+                return null;
+            }
+            return update(id, name, role, enabled);
         }
-        if (wouldRemoveLastAdmin(user, role, enabled)) {
-            log.warn("[admin-user] 拒绝把最后一个可用管理员降权/停用: id={}, staffNo={}", id, user.getStaffNo());
-            return null;
-        }
-        return update(id, name, role, enabled);
     }
 
     /**
@@ -200,17 +226,19 @@ public class AdminUserService {
      * @return 删除成功返回 true；不存在或是最后一个可用管理员返回 false
      */
     public boolean delete(Long id) {
-        AdminUser user = AdminUser.findById(id);
-        if (user == null) {
-            return false;
+        synchronized (GUARD_LOCK) {
+            AdminUser user = AdminUser.findById(id);
+            if (user == null) {
+                return false;
+            }
+            if (isLastActiveAdmin(user)) {
+                log.warn("[admin-user] 拒绝删除最后一个可用管理员: id={}, staffNo={}", id, user.getStaffNo());
+                return false;
+            }
+            AdminUser.self().newQuery().where("id", id).delete();
+            log.info("[admin-user] 删除账号: id={}, staffNo={}", id, user.getStaffNo());
+            return true;
         }
-        if (isLastActiveAdmin(user)) {
-            log.warn("[admin-user] 拒绝删除最后一个可用管理员: id={}, staffNo={}", id, user.getStaffNo());
-            return false;
-        }
-        AdminUser.self().newQuery().where("id", id).delete();
-        log.info("[admin-user] 删除账号: id={}, staffNo={}", id, user.getStaffNo());
-        return true;
     }
 
     /**

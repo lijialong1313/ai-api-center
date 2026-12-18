@@ -47,8 +47,8 @@ public class AdmissionScheduler {
     /** 估算时长换算为秒时的向上取整偏移：估算偏短会让客户端过早重试造成空转 */
     private static final int ROUND_UP_BUFFER_SECONDS = 2;
 
-    /** 终态拒绝原因（Key 停用或权重为 0）：调用方据此区分 403 与 429/503，不引导客户端重试 */
-    public static final String REASON_KEY_DISABLED = "该 API Key 已停用或权重为 0";
+    /** 终态拒绝原因（Key 已停用）：调用方据此区分 403 与 429/503，不引导客户端重试 */
+    public static final String REASON_KEY_DISABLED = "该 API Key 已停用";
 
     private final AdmissionState state;
     private final SchedulerConfigCache configCache;
@@ -151,12 +151,13 @@ public class AdmissionScheduler {
         synchronized (decisionLock) {
             syncCapacitiesIfNeeded();
 
-            // 0) 终态判断：Key 已停用或权重为 0 时不再服务，且不返回 Retry-After。
+            // 0) 终态判断：Key 已停用时不再服务，且不返回 Retry-After。
             //    必须排在「会话忙 / 槽位满」这些可重试判断之前，否则已停用的 Key
             //    会收到 503 并按指示持续重试，始终无法成功。
+            //    weight=0 不在此列：需求 8 明确 weight=0 只是「无额外份额」，仍参与调度。
             Map<String, Integer> weights = configCache.weights();
             Integer thisWeight = weights.get(keyHash);
-            if (thisWeight == null || thisWeight <= 0) {
+            if (thisWeight == null) {
                 return Decision.reject(0, REASON_KEY_DISABLED);
             }
 
@@ -218,7 +219,7 @@ public class AdmissionScheduler {
      * <ul>
      *   <li>有空槽 → 立即放行（槽位在转发期间占用，结束时释放，容量仍受保护）；</li>
      *   <li>槽位已满 / 等级不足 → 终态拒绝（调用方映射为 429，<b>不进排队、不返回 Retry-After</b>）；</li>
-     *   <li>Key 已停用或权重为 0 → 终态拒绝（调用方映射为 403）。</li>
+     *   <li>Key 已停用 → 终态拒绝（调用方映射为 403）。</li>
      * </ul>
      *
      * @param requestId 请求唯一 id（放行时用于 release）
@@ -246,7 +247,7 @@ public class AdmissionScheduler {
 
             Map<String, Integer> weights = configCache.weights();
             Integer thisWeight = weights.get(keyHash);
-            if (thisWeight == null || thisWeight <= 0) {
+            if (thisWeight == null) {
                 return Decision.reject(0, REASON_KEY_DISABLED);
             }
 

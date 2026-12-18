@@ -97,9 +97,21 @@ public class AdminController {
 
     // ==================== API Key 管理 ====================
 
-    /** Key 列表页。创建成功后通过 query 参数带回一次明文。 */
+    /** 一次性明文提示的会话键（创建/重新生成后写入，列表页读取即清除）。 */
+    private static final String SESSION_FLASH_NEW_KEY = "flash_new_key";
+    /** 一次性消息提示的会话键。 */
+    private static final String SESSION_FLASH_MESSAGE = "flash_message";
+
+    /** Key 列表页。创建/重新生成成功后明文经会话一次性带回（不进 URL，避免泄露到历史/日志/Referer）。 */
     public Response apiKeys(Request request) {
-        String newKey = request.query("newKey");
+        String newKey = request.session(SESSION_FLASH_NEW_KEY);
+        if (newKey != null && !newKey.isBlank()) {
+            request.removeSessionAttribute(SESSION_FLASH_NEW_KEY);
+        }
+        String message = request.session(SESSION_FLASH_MESSAGE);
+        if (message != null && !message.isBlank()) {
+            request.removeSessionAttribute(SESSION_FLASH_MESSAGE);
+        }
         List<ApiKey> keys = apiKeyService.list();
         return ResponseBuilder.view("admin.api-keys", ResponseBuilder.map(
                 "title", "API Key 管理",
@@ -108,7 +120,7 @@ public class AdminController {
                 // 集合长度在控制器算好传进去：Blade 里没有 size() 函数
                 "keyTotal", keys.size(),
                 "newKey", newKey,
-                "message", request.query("message"),
+                "message", message,
                 "active", "api-keys"
         ));
     }
@@ -116,7 +128,8 @@ public class AdminController {
     /**
      * 新建 Key（表单提交）。
      * <p>
-     * 明文只在这里出现一次：重定向到列表页时用 query 参数带回，页面提示「仅显示一次」。
+     * 明文只在这里出现一次：重定向到列表页时经<b>会话</b>一次性带回（不进 URL，
+     * 避免泄露到浏览器历史/访问日志/Referer），页面提示「仅显示一次」。
      * weight/level/concurrency 缺省走 service 端钳制（weight&lt;=0→1、level&lt;0→0、
      * concurrency&lt;1→1）；非法值按 400 拒绝，不静默回退。
      */
@@ -138,8 +151,9 @@ public class AdminController {
                 weight == null ? 1 : weight,
                 level == null ? 0 : level,
                 concurrency == null ? 1 : concurrency);
-        return ResponseBuilder.redirect("/admin/api-keys?newKey="
-                + urlEncode(created.plaintext()));
+        // 明文经会话一次性传递，绝不进 URL（浏览器历史/访问日志/Referer 都会留下明文）
+        request.putSession(SESSION_FLASH_NEW_KEY, created.plaintext());
+        return ResponseBuilder.redirect("/admin/api-keys");
     }
 
     /**
@@ -184,10 +198,11 @@ public class AdminController {
         }
         String plaintext = apiKeyService.regenerate(id);
         if (plaintext == null) {
-            return ResponseBuilder.redirect("/admin/api-keys?message="
-                    + urlEncode("Key 不存在"));
+            request.putSession(SESSION_FLASH_MESSAGE, "Key 不存在");
+            return ResponseBuilder.redirect("/admin/api-keys");
         }
-        return ResponseBuilder.redirect("/admin/api-keys?newKey=" + urlEncode(plaintext));
+        request.putSession(SESSION_FLASH_NEW_KEY, plaintext);
+        return ResponseBuilder.redirect("/admin/api-keys");
     }
 
     /** 启用 / 禁用（表单 switch 提交）。 */

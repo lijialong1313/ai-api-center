@@ -15,7 +15,8 @@ import java.util.List;
  * <p>
  * 管理员按 7 天窗口聚合（非法请求/排队置空/平均与最大等待/平均执行），
  * 按 14 天窗口物理清理。{@code sessionId} 为空即「不带 session-id 进入排队」的判定点；
- * {@code abandoned=true} 即「排队了但没用」。本表不放软删除列（按 created_at 物理清理）。
+ * {@code abandoned=true} 即「排队了但没用」。表带 deleted_at/updated_at 列
+ * （jaravel 软删除默认启用，purgeExpired 的 UPDATE 会同时写这两列），清理仍走物理 delete。
  * <p>
  * outcome 取值：ADMITTED（放行）/ REJECTED（准入拒绝）/ QUEUE_ABANDONED（排队后放弃）/
  * FORWARD_ERROR（转发失败）/ ILLEGAL_NO_SESSION（不带 session-id）。
@@ -72,6 +73,9 @@ public class RequestLog extends BaseModel<RequestLog, Long> {
     @Column(name = "created_at", fill = TimestampFill.CreatedTimeStringFill.class)
     private String createdAt;
 
+    @Column(name = "updated_at", fill = TimestampFill.UpdatedTimeStringFill.class)
+    private String updatedAt;
+
     public static RequestLog self() {
         return BaseModel.self(RequestLog.class);
     }
@@ -108,6 +112,8 @@ public class RequestLog extends BaseModel<RequestLog, Long> {
     public void setAbandoned(Boolean abandoned) { this.abandoned = abandoned; }
     public String getCreatedAt() { return createdAt; }
     public void setCreatedAt(String createdAt) { this.createdAt = createdAt; }
+    public String getUpdatedAt() { return updatedAt; }
+    public void setUpdatedAt(String updatedAt) { this.updatedAt = updatedAt; }
 
     @Override
     public String toString() {

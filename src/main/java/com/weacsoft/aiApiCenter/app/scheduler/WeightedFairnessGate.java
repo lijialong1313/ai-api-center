@@ -61,8 +61,8 @@ public class WeightedFairnessGate {
             return true;   // 无公平信息时不阻塞请求
         }
         Integer myWeight = weights.get(keyHash);
-        if (myWeight == null || myWeight <= 0) {
-            return false;  // 不在名单里：不该服务（上层给出「已停用」终态）
+        if (myWeight == null) {
+            return false;  // 不在名单里：Key 已停用（上层给出「已停用」终态）
         }
 
         rollWindowIfNeeded(weights);
@@ -72,6 +72,11 @@ public class WeightedFairnessGate {
             if (w != null && w > 0) {
                 totalWeight += w;
             }
+        }
+        if (myWeight <= 0) {
+            // weight=0：无额外份额（需求 8），不参与份额竞争。
+            // 其他 Key 都占满份额时它也不应被饿死——份额为 0 表示「保底可用、不抢额度」。
+            return true;
         }
         if (totalWeight <= 0) {
             return true;

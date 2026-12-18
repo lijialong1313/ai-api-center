@@ -33,6 +33,8 @@ public class Migration_2026_11_20_000003_CreateBackendPoolsTable implements Migr
             table.softDeletes();
             // 索引随建表语句一并创建（Schema.create 会执行 blueprint 收集的索引 SQL）
             table.index("enabled");
+            // vendor 列级 .unique() 是 no-op：backend_id 是唯一标识，必须 Blueprint 级建唯一索引。
+            table.unique("backend_id");
         });
     }
 

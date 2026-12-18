@@ -50,12 +50,19 @@ class AdmissionConcurrencyTest {
     @Autowired
     private BackendPoolService backendPoolService;
 
+    @Autowired
+    private com.weacsoft.aiApiCenter.app.scheduler.WeightedFairnessGate fairnessGate;
+
     private final List<Long> createdKeyIds = new ArrayList<>();
     private final List<Long> createdBackendIds = new ArrayList<>();
 
     @BeforeEach
     void reset() {
         state.reset();
+        // 公平闸门是跨测试共享的全局状态（AdmissionScheduler 单例持有），
+        // 不在每个测试前清零的话，前序测试累计的 servedTotal 会按配额制压制本测试
+        // 单 Key 的放行节奏，导致「并发上限 3」这类用例测不出真实峰值。
+        fairnessGate.reset();
     }
 
     @AfterEach
@@ -65,6 +72,7 @@ class AdmissionConcurrencyTest {
         createdKeyIds.clear();
         createdBackendIds.clear();
         state.reset();
+        fairnessGate.reset();
     }
 
     /** 建一个 Key 并登记以便清理 */
@@ -157,6 +165,11 @@ class AdmissionConcurrencyTest {
         AtomicInteger rejectedCount = new AtomicInteger();
         AtomicInteger concurrentInside = new AtomicInteger();
         AtomicInteger peakConcurrent = new AtomicInteger();
+        // 让先放行的线程在槽位里多驻留一段，给后续 decide 线程留出重叠进入的窗口：
+        // decide 受 decisionLock 串行化，若持有时间太短，第 3 个名额往往在第 1、2 个
+        // 还没退出时就被公平闸门/锁抖动错开，测不出「3 个同时占用」。驻留 200ms 远大于
+        // 线程调度抖动，确保峰值能稳定达到并发上限 3。
+        CountDownLatch thirdAdmitted = new CountDownLatch(1);
 
         ExecutorService pool = Executors.newFixedThreadPool(threads);
         CountDownLatch startGate = new CountDownLatch(1);
@@ -173,7 +186,10 @@ class AdmissionConcurrencyTest {
                         int now = concurrentInside.incrementAndGet();
                         peakConcurrent.accumulateAndGet(now, Math::max);
                         admittedCount.incrementAndGet();
-                        Thread.sleep(60);
+                        if (now >= 3) {
+                            thirdAdmitted.countDown();   // 第 3 个名额已同时占用
+                        }
+                        Thread.sleep(200);
                         concurrentInside.decrementAndGet();
                         scheduler.release(requestId);
                     } else {

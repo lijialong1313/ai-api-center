@@ -18,7 +18,9 @@ import com.weacsoft.jaravel.vendor.migration.Schema;
  *   <li>{@code abandoned}：是否「排队了但没用」（客户端按 Retry-After 重试后放弃/超时未回来）。</li>
  *   <li>{@code created_at}：清理窗口（14 天）依据。</li>
  * </ul>
- * 不放软删除列：日志表按 created_at 物理清理，软删除反而拖慢清理与聚合。
+ * <b>必须带软删除列</b>：jaravel 0.1.3 的 BaseModel.softDeleting() 恒为 true，
+ * 查询/插入自动涉及 deleted_at，缺列会导致每次落库与统计报 no such column。
+ * 清理走物理 delete（purgeExpired），软删除列仅作 ORM 兼容。
  */
 @MigrationAnnotation
 public class Migration_2026_12_17_000004_CreateRequestLogsTable implements Migration {
@@ -39,7 +41,18 @@ public class Migration_2026_12_17_000004_CreateRequestLogsTable implements Migra
             table.bigInteger("wait_millis").nullable();
             table.bigInteger("exec_millis").nullable();
             table.booleanColumn("abandoned").notNull().defaultValue(false);
-            table.timestamp("created_at").notNull().index();
+            // timestamps() 提供 created_at + updated_at：软删除的 UPDATE 会同时写
+            // deleted_at 与 updated_at（BaseModel.softDelete 字节码证实），缺 updated_at
+            // 会让 purgeExpired 的 UPDATE 报 no such column: updated_at。
+            table.timestamps();
+            // jaravel 软删除默认启用：每张继承 BaseModel 的表都必须有这一列
+            table.softDeletes();
+            table.index("created_at");
+            // vendor 列级 .index() 是 no-op。按 api_key_id/owner_id/outcome 聚合统计（需求 6）
+            // 必须 Blueprint 级建索引，否则每轮 stats() 全表扫描。
+            table.index("api_key_id");
+            table.index("owner_id");
+            table.index("outcome");
         });
     }
 

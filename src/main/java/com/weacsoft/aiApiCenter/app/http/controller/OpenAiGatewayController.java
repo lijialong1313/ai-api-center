@@ -153,6 +153,10 @@ public class OpenAiGatewayController {
         }
 
         BackendPool backend = decision.backend();
+        // 等待时间在此刻定格（需求 6 口径：准入决策点 → 放行）。必须早于转发——
+        // 若在流式 finally（响应体读完）才算，waitMillis 会含全部执行时间，
+        // 统计页「平均等待」被放大成执行耗时。放行后无论转发成败，等待值都有效。
+        final long admittedWaitMillis = Math.max(0L, (System.nanoTime() - decisionStartAt[0]) / 1_000_000L);
         try {
             apiKeyService.touch(apiKey);
         } catch (Exception e) {
@@ -262,18 +266,40 @@ public class OpenAiGatewayController {
                 int read;
                 // 跨 4096 边界扫描 [DONE]：终结标记可能被切开
                 String tail = "";
+                // 跨块保留未完成的 UTF-8 多字节序列：一个字符可能被 chunk 边界切开，
+                // 逐块独立 new String(...) 会把半字符替换成 U+FFFD，既污染透传字节
+                // 又让 [DONE] 探测漏判。pending 累积不完整尾字节，下块拼接后再解码。
+                byte[] pending = new byte[0];
                 while ((read = in.read(buffer)) != -1) {
                     lastByteAt.set(System.nanoTime());   // 有字节到达，刷新空闲计时
-                    outputStream.write(buffer, 0, read);
+                    // 拼接上一块残留的半字符
+                    byte[] combined = pending;
+                    if (pending.length > 0) {
+                        combined = new byte[pending.length + read];
+                        System.arraycopy(pending, 0, combined, 0, pending.length);
+                        System.arraycopy(buffer, 0, combined, pending.length, read);
+                    } else {
+                        combined = java.util.Arrays.copyOf(buffer, read);
+                    }
+                    // 找出最长完整 UTF-8 边界：从尾部回看，最多回退 3 字节（UTF-8 最长 4 字节）
+                    int safeLen = utf8SafeBoundary(combined, combined.length);
+                    byte[] complete = java.util.Arrays.copyOf(combined, safeLen);
+                    pending = java.util.Arrays.copyOfRange(combined, safeLen, combined.length);
+                    outputStream.write(complete, 0, complete.length);
                     outputStream.flush();
                     if (sseFinal) {
-                        String probe = tail + new String(buffer, 0, read,
+                        String probe = tail + new String(complete, 0, complete.length,
                                 java.nio.charset.StandardCharsets.UTF_8);
                         if (probe.contains("data: [DONE]")) {
                             break;   // 生成结束的协议标记已转发，不必等 EOF
                         }
                         tail = probe.length() > 16 ? probe.substring(probe.length() - 16) : probe;
                     }
+                }
+                // 流末尾若仍有残留半字符（上游截断），尽力写出，不丢字节
+                if (pending.length > 0) {
+                    outputStream.write(pending, 0, pending.length);
+                    outputStream.flush();
                 }
             } finally {
                 watchdogFuture.cancel(false);   // 流正常结束（或异常退出），撤掉看门狗
@@ -284,10 +310,11 @@ public class OpenAiGatewayController {
                 long elapsedMillis = Math.max(0L, (System.nanoTime() - startedAt) / 1_000_000L);
                 scheduler.release(requestId, elapsedMillis);
                 // 放行埋点（需求 6）：ADMITTED + 等待毫秒 + 执行毫秒。
-                long waitMillis = Math.max(0L, (System.nanoTime() - decisionStartAt[0]) / 1_000_000L);
+                // waitMillis 用准入时定格的 admittedWaitMillis（决策点→放行），
+                // 不在这里重算——否则会把转发执行时间也算进「等待」。
                 requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
                         finalSessionId, "ADMITTED", status, backend.getBackendId(),
-                        waitMillis, elapsedMillis, false);
+                        admittedWaitMillis, elapsedMillis, false);
             }
         });
 
@@ -353,6 +380,48 @@ public class OpenAiGatewayController {
             trimmed = trimmed.substring(0, trimmed.length() - 1);
         }
         return trimmed;
+    }
+
+    /**
+     * 返回 {@code data[0, limit)} 内最长「UTF-8 完整字符」的边界长度：从 limit 向前回退，
+     * 跳过不完整的尾字节序列（一个多字节字符被 chunk 边界切开的半截），使 {@code data}
+     * 按 [0, safe) 解码不会产生 U+FFFD 替换符。limit 以内全是完整字符时返回 limit。
+     * <p>
+     * UTF-8 字符最长 4 字节，故最多回看 3 个续字节即可定位边界；全 ASCII（SSE 的绝大多数
+     * 内容）时第一次回看即命中 ASCII、返回 limit，零开销。
+     *
+     * @param data  待判定的字节数组
+     * @param limit 有效长度（通常是 combined.length）
+     * @return 安全解码边界 [0, safe)
+     */
+    private static int utf8SafeBoundary(byte[] data, int limit) {
+        // back = 正在回看的尾部字节数（1..3）。从最后一个字节向前找首字节。
+        for (int back = 1; back <= 3 && back < limit; back++) {
+            int b = data[limit - back] & 0xFF;
+            if ((b & 0x80) == 0) {
+                // ASCII：单字节完整字符，前面不可能有半截首字节（ASCII 非首字节），安全。
+                return limit;
+            }
+            if ((b & 0xC0) == 0xC0) {
+                // 命中首字节：判断它到 limit 之间是否凑齐了完整字符
+                int seqLen;
+                if ((b & 0xE0) == 0xE0) {
+                    seqLen = 3;
+                } else if ((b & 0xF0) == 0xF0) {
+                    seqLen = 4;
+                } else {
+                    seqLen = 2;   // 0xC0-0xDF：2 字节
+                }
+                // 从首字节到 limit 已有 back 个字节
+                if (back >= seqLen) {
+                    return limit;       // 完整，可安全解码到 limit
+                }
+                return limit - back;    // 不完整：停在首字节之前，留待下块拼接
+            }
+            // 否则是续字节（0x80-0xBF），继续向前回看
+        }
+        // 回看 3 字节内未遇到首字节（理论上不会：续字节必跟随首字节）——按完整处理
+        return limit;
     }
 
     /**

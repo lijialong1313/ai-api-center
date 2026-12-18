@@ -63,14 +63,11 @@ public class AccessRequestService {
         if (req == null || !AccessRequest.STATUS_PENDING.equals(req.getStatus())) {
             return null;
         }
+        // 一次 create 即带 owner_id（单条 save 落库），消除「先建 Key 再 patch owner」
+        // 的孤儿窗口——中途崩溃不会再留下无主 Key。
         ApiKeyService.CreatedKey created = apiKeyService.create(
-                "user-" + req.getUserId() + "-" + req.getModel(), 1, 0, 1);
-        // created.key() 已持久化，直接取其主键挂 owner
+                "user-" + req.getUserId() + "-" + req.getModel(), 1, 0, 1, req.getUserId());
         ApiKey key = created.key();
-        if (key != null) {
-            key.setOwnerId(req.getUserId());
-            key.save();
-        }
         req.setStatus(AccessRequest.STATUS_APPROVED);
         req.setApiKeyId(key != null ? key.getId() : null);
         req.setReviewedBy(reviewerId);

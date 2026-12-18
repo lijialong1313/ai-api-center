@@ -38,8 +38,16 @@ public class SchedulerConfigCache {
     /** 会话并发上限缓存的 Cache key 前缀 */
     public static final String CONCURRENCY_CACHE_PREFIX = "key_concurrency:";
 
-    /** 进程内权重表：apiKey 主键 → 权重与会话并发上限（只含可用 Key） */
-    private final Map<Long, WeightEntry> localWeights = new ConcurrentHashMap<>();
+    /**
+     * 进程内权重表：apiKey 主键 → 权重与会话并发上限（只含可用 Key）。
+     * <p>
+     * 必须用 volatile 引用整体替换（而非原地 clear+put）：{@link #reload()} 在
+     * synchronized 块内构建一张<b>完整的新表</b>后一次性赋值给本字段，读方（调度循环
+     * 每轮调用）拿到的永远是某一刻完整的快照。原地 clear→逐条填充不是原子操作，
+     * 并发读会看到空表/半量表——权重表被误判为空→403，并发上限表缺条目→默认 1，
+     * 都会让调度行为瞬间错乱。
+     */
+    private volatile Map<Long, WeightEntry> localWeights = Map.of();
 
     /** 本地缓存的加载时间戳，用于 TTL 刷新（多机无 Redis 时靠它感知其他实例的修改） */
     private volatile long loadedAt = 0L;
@@ -63,8 +71,10 @@ public class SchedulerConfigCache {
                 }
             }
         }
+        // 读一次 volatile 引用即拿到完整快照，遍历期间表不会被换掉（换的是引用，不是内容）。
+        Map<Long, WeightEntry> snapshot = localWeights;
         Map<String, Integer> result = new LinkedHashMap<>();
-        localWeights.forEach((id, entry) -> result.put(entry.keyHash(), entry.weight()));
+        snapshot.forEach((id, entry) -> result.put(entry.keyHash(), entry.weight()));
         return result;
     }
 
@@ -83,8 +93,9 @@ public class SchedulerConfigCache {
                 }
             }
         }
+        Map<Long, WeightEntry> snapshot = localWeights;
         Map<String, Integer> result = new LinkedHashMap<>();
-        localWeights.forEach((id, entry) -> result.put(entry.keyHash(), entry.concurrency()));
+        snapshot.forEach((id, entry) -> result.put(entry.keyHash(), entry.concurrency()));
         return result;
     }
 
@@ -106,7 +117,7 @@ public class SchedulerConfigCache {
      */
     public synchronized void invalidateWeights() {
         loadedAt = 0L;
-        localWeights.clear();
+        localWeights = Map.of();
     }
 
     /** 是否需要回源 */
@@ -123,7 +134,8 @@ public class SchedulerConfigCache {
      */
     private void reload() {
         List<ApiKey> keys = ApiKey.schedulable();
-        localWeights.clear();
+        // 先在局部构建完整新表，再一次性发布（见 localWeights 字段注释）。
+        Map<Long, WeightEntry> fresh = new LinkedHashMap<>();
         for (ApiKey key : keys) {
             int kw = key.getWeight() == null ? 0 : key.getWeight();
             int uw = 0;
@@ -132,13 +144,14 @@ public class SchedulerConfigCache {
                 uw = owner != null ? owner.effectiveWeight() : 0;
             }
             int effective = Math.max(0, Math.min(18, kw + uw));
-            localWeights.put(key.getId(),
+            fresh.put(key.getId(),
                     new WeightEntry(key.getKeyHash(), effective, key.getConcurrency()));
             putCacheWeight(key.getKeyHash(), effective);
             putCacheConcurrency(key.getKeyHash(), key.getConcurrency());
         }
+        localWeights = Map.copyOf(fresh);
         loadedAt = System.currentTimeMillis();
-        log.debug("[scheduler] 权重表已刷新: {} 个可用 Key（双层权重 user+key）", localWeights.size());
+        log.debug("[scheduler] 权重表已刷新: {} 个可用 Key（双层权重 user+key）", fresh.size());
     }
 
     /** 把单个权重写入 jaravel Cache（失败不影响调度） */

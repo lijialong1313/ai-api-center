@@ -84,7 +84,8 @@ public class SettingService {
         }
         s.setUpdatedAt(TimestampFill.nowString());
         Setting saved = s.save();
-        cache.put(key, value);
+        // value 可空：ConcurrentHashMap 不接受 null，归一为空串（getString 对空串走默认值）
+        cache.put(key, value == null ? "" : value);
         log.info("[setting] 写入设置: {}={}", key, value);
         return saved;
     }
@@ -113,8 +114,11 @@ public class SettingService {
         }
         cache.clear();
         for (Setting s : Setting.all()) {
+            // settings.value 列可空：NULL 值行使 ConcurrentHashMap.put 抛 NPE，且异常发生在
+            // loaded=true 之前 → 每次读取都 NPE、缓存永不就绪、该服务瘫痪。NULL 归一为空串，
+            // getString 对空串走默认值分支，语义不变。
             if (s.getKey() != null) {
-                cache.put(s.getKey(), s.getValue());
+                cache.put(s.getKey(), s.getValue() == null ? "" : s.getValue());
             }
         }
         loaded = true;

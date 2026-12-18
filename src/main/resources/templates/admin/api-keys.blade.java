@@ -161,8 +161,8 @@
                 <div class="md-field--grid">
                     <div class="md-field">
                         <label for="newKeyWeight">权重</label>
-                        <input class="md-input" type="number" id="newKeyWeight" name="weight" value="1" min="1" max="1000">
-                        <div class="md-hint">分配份额权重，越大分到越多</div>
+                        <input class="md-input" type="number" id="newKeyWeight" name="weight" value="1" min="0" max="9">
+                        <div class="md-hint">0-9，越大分到越多；0=无额外份额（仍可调度）</div>
                     </div>
                     <div class="md-field">
                         <label for="newKeyLevel">等级</label>
@@ -200,8 +200,8 @@
                 <div class="md-field--grid">
                     <div class="md-field">
                         <label>权重</label>
-                        <input class="md-input" type="number" name="weight" value="{{ $key->getWeight() }}" min="1" max="1000">
-                        <div class="md-hint">分配份额权重，越大分到越多</div>
+                        <input class="md-input" type="number" name="weight" value="{{ $key->getWeight() }}" min="0" max="9">
+                        <div class="md-hint">0-9，越大分到越多；0=无额外份额（仍可调度）</div>
                     </div>
                     <div class="md-field">
                         <label>等级</label>

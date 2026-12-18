@@ -119,24 +119,23 @@ class RegressionFixTest {
     }
 
     @Test
-    @DisplayName("合法对照：weight=3 新建成功，302 到 /admin/api-keys?newKey=...")
+    @DisplayName("合法对照：weight=3 新建成功，302 到 /admin/api-keys（明文走会话、不进 URL）")
     void createApiKeyWithValidWeightRedirectsWithNewKey() throws Exception {
+        // 安全修复后：明文经会话一次性带回，重定向目标不再携带 ?newKey=（避免泄露到
+        // 浏览器历史/访问日志/Referer）。断言 302 到纯 /admin/api-keys。
         MvcResult result = mockMvc.perform(post("/admin/api-keys")
                         .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                         .param("label", "回归测试")
                         .param("weight", "3"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(header().string("Location",
-                        org.hamcrest.Matchers.startsWith("/admin/api-keys?newKey=")))
+                .andExpect(header().string("Location", "/admin/api-keys"))
                 .andReturn();
 
-        // 解析重定向带回的明文，登记后由 @AfterEach 清理
-        String location = result.getResponse().getHeader("Location");
-        String plaintext = location.substring(location.indexOf("newKey=") + "newKey=".length());
+        // 合法 weight 应真的建出 Key：从服务列表里按 label 找到它并校验权重
         ApiKeyService.CreatedKey resolved = null;
         for (com.weacsoft.aiApiCenter.app.model.ApiKey key : apiKeyService.list()) {
-            if (plaintext.equals(key.getKeyValue())) {
-                resolved = new ApiKeyService.CreatedKey(key, plaintext);
+            if ("回归测试".equals(key.getLabel())) {
+                resolved = new ApiKeyService.CreatedKey(key, key.getKeyValue());
                 break;
             }
         }

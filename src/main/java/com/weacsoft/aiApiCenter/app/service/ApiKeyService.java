@@ -91,6 +91,39 @@ public class ApiKeyService {
         return new CreatedKey(saved, plaintext);
     }
 
+    /**
+     * 新建 Key（带等级、会话并发上限与归属用户）。
+     * <p>
+     * 供审批通过路径使用：Key 在创建时即带上 owner_id，一次 save 落库，
+     * 消除「先建 Key、再单独 patch owner_id」的两步窗口（中途崩溃会留下无主孤儿 Key）。
+     *
+     * @param label       名称
+     * @param weight      权重
+     * @param level       等级
+     * @param concurrency 会话并发上限（&lt;1 会被纠正为 1）
+     * @param ownerId     归属用户 id（用户门户「我的 Key」按此过滤），null 表示平台 Key
+     * @return 新建结果
+     */
+    public CreatedKey create(String label, int weight, int level, int concurrency, Long ownerId) {
+        String plaintext = generatePlaintext();
+        ApiKey key = new ApiKey();
+        key.setKeyHash(sha256(plaintext));
+        key.setKeyValue(plaintext);
+        key.setKeyPrefix(plaintext.substring(0, Math.min(11, plaintext.length())));
+        key.setLabel(label);
+        key.setWeight(UserAdminService.clampWeight(weight));
+        key.setLevel(Math.max(0, level));
+        key.setConcurrency(Math.max(1, concurrency));
+        key.setOwnerId(ownerId);
+        key.setEnabled(true);
+        key.setCreatedAt(TimestampFill.nowString());
+        key.setUpdatedAt(TimestampFill.nowString());
+        ApiKey saved = key.save();
+        log.info("[api-key] 新建 Key: id={}, label={}, weight={}, concurrency={}, owner={}",
+                saved != null ? saved.getId() : null, label, key.getWeight(), key.getConcurrency(), ownerId);
+        return new CreatedKey(saved, plaintext);
+    }
+
     /** 全部 Key（不含明文） */
     public List<ApiKey> list() {
         return ApiKey.all();

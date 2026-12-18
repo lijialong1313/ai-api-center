@@ -29,6 +29,12 @@ public class UserAdminService {
 
     private static final Logger log = LoggerFactory.getLogger(UserAdminService.class);
 
+    private final SchedulerConfigCache configCache;
+
+    public UserAdminService(SchedulerConfigCache configCache) {
+        this.configCache = configCache;
+    }
+
     /** 权重下限 */
     public static final int WEIGHT_MIN = 0;
     /** 权重上限 */
@@ -55,6 +61,9 @@ public class UserAdminService {
         }
         user.setUpdatedAt(TimestampFill.nowString());
         AdminUser saved = user.save();
+        // 用户权重变化会影响其名下全部 Key 的有效权重（需求 8 双层求和），
+        // 必须立即失效调度缓存，否则调度器最长 10s 仍用旧权重。
+        configCache.invalidateWeights();
         log.info("[user-admin] 调整用户权重: id={} weight={}", userId, user.getWeight());
         return saved;
     }
@@ -70,6 +79,8 @@ public class UserAdminService {
         }
         key.setUpdatedAt(TimestampFill.nowString());
         ApiKey saved = key.save();
+        // Key 权重变化直接影响调度份额，立即失效缓存（与 ApiKeyService.update 一致）。
+        configCache.invalidateWeights();
         log.info("[user-admin] 调整 Key 权重: id={} weight={}", keyId, key.getWeight());
         return saved;
     }

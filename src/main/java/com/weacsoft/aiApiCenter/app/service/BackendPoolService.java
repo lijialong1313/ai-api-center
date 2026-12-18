@@ -95,10 +95,33 @@ public class BackendPoolService {
     public BackendPool create(String backendId, String name, String baseUrl,
                               Integer capacity, String healthPath,
                               String apiKey, String defaultModel, Integer minLevel) {
-        BackendPool pool = new BackendPool();
-        pool.setBackendId((backendId == null || backendId.isBlank())
+        String resolvedId = (backendId == null || backendId.isBlank())
                 ? "gpu-" + UUID.randomUUID().toString().substring(0, 8)
-                : backendId.trim());
+                : backendId.trim();
+        // backend_id 有唯一约束，且 BaseModel 软删除（.delete() 只写 deleted_at，行仍在表里）。
+        // 因此「按固定 backendId 重建」时旧行仍占用唯一索引：直接 insert 会撞
+        // SQLITE_CONSTRAINT_UNIQUE。正确处理是复用旧行——存在未删除的同名记录就幂等返回，
+        // 存在已软删除的同名记录就把它恢复（restore）并刷新字段，而不是新插一行。
+        BackendPool existing = BackendPool.findByBackendId(resolvedId);
+        if (existing != null) {
+            log.info("[backend] backendId 已存在，幂等返回现有记录: backendId={}, id={}",
+                    resolvedId, existing.getId());
+            return existing;
+        }
+        gaarason.database.contract.eloquent.Record<BackendPool, Long> trashedRecord =
+                BackendPool.self().onlyTrashed()
+                        .where("backend_id", resolvedId)
+                        .first();
+        if (trashedRecord != null) {
+            BackendPool revived = trashedRecord.toObject();
+            reviveBackend(revived, name, baseUrl, capacity, healthPath,
+                    apiKey, defaultModel, minLevel);
+            log.info("[backend] 复用软删除的同名后端记录: backendId={}, id={}",
+                    resolvedId, revived.getId());
+            return revived;
+        }
+        BackendPool pool = new BackendPool();
+        pool.setBackendId(resolvedId);
         pool.setName(name);
         pool.setBaseUrl(normalizeBaseUrl(baseUrl));
         pool.setCapacity(capacity == null || capacity < 1 ? 1 : capacity);
@@ -114,6 +137,33 @@ public class BackendPoolService {
         configCache.invalidateWeights();
         log.info("[backend] 新建后端: backendId={}, baseUrl={}, capacity={}",
                 pool.getBackendId(), pool.getBaseUrl(), pool.getCapacity());
+        return saved;
+    }
+
+    /**
+     * 恢复一条被软删除的后端记录并按新参数刷新字段（复用唯一 backend_id 的旧行）。
+     * <p>
+     * 软删除的行仍占用 {@code backend_id} 唯一索引，重建同名后端时必须复用旧行而
+     * 非新插。这里先 {@code restore()} 清除 deleted_at，再写入新配置并保存。
+     */
+    private BackendPool reviveBackend(BackendPool revived, String name, String baseUrl,
+                                      Integer capacity, String healthPath,
+                                      String apiKey, String defaultModel, Integer minLevel) {
+        BackendPool.self().withTrashed()
+                .where("id", revived.getId())
+                .restore();
+        revived.setName(name);
+        revived.setBaseUrl(normalizeBaseUrl(baseUrl));
+        revived.setCapacity(capacity == null || capacity < 1 ? 1 : capacity);
+        revived.setEnabled(true);
+        revived.setHealthPath((healthPath == null || healthPath.isBlank()) ? "/health" : healthPath.trim());
+        revived.setApiKey(apiKey == null || apiKey.isBlank() ? null : apiKey.trim());
+        revived.setDefaultModel(defaultModel == null || defaultModel.isBlank() ? null : defaultModel.trim());
+        revived.setMinLevel(minLevel == null ? 0 : Math.max(0, minLevel));
+        revived.setLastHealthStatus(BackendPool.HEALTH_UNKNOWN);
+        revived.setUpdatedAt(TimestampFill.nowString());
+        BackendPool saved = revived.save();
+        configCache.invalidateWeights();
         return saved;
     }
 

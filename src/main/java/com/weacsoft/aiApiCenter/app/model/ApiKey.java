@@ -15,7 +15,8 @@ import java.util.List;
  * 鉴权按 {@link #keyHash}（SHA-256）查询；{@code keyValue} 存明文，供后台复制。
  * 调度按 {@link #weight} 分配服务额度，按 {@link #level} 做分级过滤。
  * <p>
- * {@code weight} 为 0 或 {@code enabled=false} 的 Key，中间件直接拒绝。
+ * {@code enabled=false} 的 Key 直接拒绝（停用）；{@code weight=0} 表示「无额外份额」
+ * 但仍参与调度（需求 8：停用由 enabled 独占，权重 0 只影响公平闸门的份额分配）。
  */
 @Repository
 @Table(name = "api_keys")
@@ -123,18 +124,22 @@ public class ApiKey extends BaseModel<ApiKey, Long> {
                 .toObjectList();
     }
 
-    /** 可参与调度的 Key（enabled=true 且 weight&gt;0） */
+    /**
+     * 可参与调度的 Key（enabled=true）。
+     * <p>
+     * weight=0 不再排除：停用由 {@code enabled} 独占（需求 8），weight=0 只表示
+     * 「无额外份额」，公平闸门按份额为 0 自然不分配，但 Key 仍在权重表里（准入不再误判 403）。
+     */
     public static List<ApiKey> schedulable() {
         return ApiKey.self().newQuery()
                 .where("enabled", true)
-                .where("weight", ">", 0)
                 .get()
                 .toObjectList();
     }
 
-    /** 是否可用于调度 */
+    /** 是否可用于调度（enabled=true 即可；weight=0 表示无额外份额但仍可调度） */
     public boolean isUsable() {
-        return Boolean.TRUE.equals(enabled) && weight != null && weight > 0;
+        return Boolean.TRUE.equals(enabled);
     }
 
     // ---------------- getter / setter ----------------

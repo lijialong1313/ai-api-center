@@ -69,7 +69,14 @@ public class RequestLogService {
         }
     }
 
-    /** 清理超过 14 天的日志（需求 7；由定时任务调用） */
+    /**
+     * 清理超过 14 天的日志（需求 7；由定时任务调用）。
+     * <p>
+     * <b>必须物理删除</b>：jaravel 0.1.3 的 BaseModel.softDeleting() 恒为 true，
+     * {@code .delete()} 只会写 deleted_at（软删除），行仍留在表里——request_logs 永不缩小，
+     * 每轮 stats() 全表载入内存，量级无上限。统计日志没有审计价值，用
+     * {@code .forceDelete()} 真正移除行（gaarason Execute 契约方法，绕过软删除）。
+     */
     public int purgeExpired() {
         try {
             String cutoff = java.time.LocalDateTime.now()
@@ -77,9 +84,9 @@ public class RequestLogService {
                     .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
             int deleted = RequestLog.self().newQuery()
                     .where("created_at", "<", cutoff)
-                    .delete();
+                    .forceDelete();
             if (deleted > 0) {
-                log.info("[request-log] 14 天清理完成：删除 {} 条", deleted);
+                log.info("[request-log] 14 天清理完成：物理删除 {} 条", deleted);
             }
             return deleted;
         } catch (Exception e) {

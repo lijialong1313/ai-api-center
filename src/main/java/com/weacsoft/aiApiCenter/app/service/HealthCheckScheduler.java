@@ -53,9 +53,16 @@ public class HealthCheckScheduler {
         }
     }
 
-    /** 探测全部 enabled 后端并执行自动下线/恢复状态机 */
+    /**
+     * 探测全部后端并执行自动下线/恢复状态机。
+     * <p>
+     * 探测集合是「全部后端」而非「enabled 后端」：被自动下线（enabled=false）的后端
+     * 必须继续探测，否则恢复分支（onSuccess 的 wasOffline）永远不可达，后端一旦
+     * 自动下线就永不自愈。手动停用的后端也会被探测到——若探测恢复则重新启用，
+     * 这是期望行为（避免管理员反复手动启用一个坏后端，也避免坏后端永远卡在停用态）。
+     */
     public synchronized void probeAll() {
-        List<BackendPool> pools = BackendPool.schedulable();
+        List<BackendPool> pools = BackendPool.all();
         if (pools.isEmpty()) {
             return;
         }
@@ -80,12 +87,10 @@ public class HealthCheckScheduler {
         pool.setConsecutiveFailures(0);
         pool.setLastHealthStatus(BackendPool.HEALTH_HEALTHY);
         pool.setLastCheckedAt(com.weacsoft.jaravel.vendor.database.TimestampFill.nowString());
-        // 曾被自动下线的后端，探测恢复后自动重新启用
+        // 探测恢复 → 重新启用（含曾被自动下线或手动停用的后端，使自动恢复分支可达）
+        pool.setEnabled(true);
         if (wasOffline) {
-            pool.setEnabled(true);
             log.info("[health-scheduler] {} 探测恢复，自动重新启用", pool.getBackendId());
-        } else {
-            pool.setEnabled(true);
         }
         pool.save();
         log.debug("[health-scheduler] {} 健康", pool.getBackendId());

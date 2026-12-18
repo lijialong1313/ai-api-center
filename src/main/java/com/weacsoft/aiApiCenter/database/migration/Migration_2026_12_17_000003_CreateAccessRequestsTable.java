@@ -37,6 +37,10 @@ public class Migration_2026_12_17_000003_CreateAccessRequestsTable implements Mi
             table.string("review_note", 255).nullable();
             table.timestamps();
             table.softDeletes();
+            // vendor 列级 .index() 是 no-op（ColumnDefinition 只置标志，Schema.create 只执行
+            // blueprint.indexCommands）。按 user_id / status 聚合查询必须 Blueprint 级建索引。
+            table.index("user_id");
+            table.index("status");
         });
     }
 

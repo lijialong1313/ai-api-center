@@ -6,6 +6,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 
 /**
  * 启动时的安全自检。
@@ -16,6 +17,10 @@ import org.springframework.context.annotation.Configuration;
  *   <li>{@code jaravel.key} / {@code app.jwt.secret} 仍是配置文件里的默认占位值时，
  *       提示会话密钥可被推算（生产必须经环境变量注入真实随机值）。</li>
  * </ul>
+ * <p>
+ * <b>生产 fail-fast</b>：未激活任何 profile（Spring 默认 profile，即「没显式设环境」）
+ * 且 JWT 密钥仍是公开占位值时，直接抛异常拒绝启动——否则任何人可用仓库里公开的
+ * 常量伪造管理员 JWT 登录 /admin（Critical）。开发环境（激活 dev profile）不受影响。
  */
 @Configuration
 public class StartupSecurityCheck {
@@ -30,10 +35,12 @@ public class StartupSecurityCheck {
 
     @Bean
     public ApplicationRunner adminAuthSafetyNotice(AdminAccessProperties props,
-                                                   @Value("${jaravel.key:}") String jaravelKey,
-                                                   @Value("${app.jwt.secret:}") String jwtSecret) {
+                                                    Environment environment,
+                                                    @Value("${jaravel.key:}") String jaravelKey,
+                                                    @Value("${app.jwt.secret:}") String jwtSecret) {
         return args -> {
             checkSecrets(jaravelKey, jwtSecret);
+            enforceProductionSecrets(environment, jaravelKey, jwtSecret);
 
             if (props.isAuthEnabled()) {
                 log.info("[security] 管理后台认证：已启用（统一身份认证 + 管理员校验）");
@@ -71,5 +78,29 @@ public class StartupSecurityCheck {
                 weakJwt ? "app.jwt.secret（JWT 签名密钥）" : "");
         log.warn("[security]   JARAVEL_KEY=<openssl rand -hex 32 的输出>");
         log.warn("[security]   JWT_SECRET=<openssl rand -hex 32 的输出>");
+    }
+
+    /**
+     * 生产 fail-fast：未激活任何 profile 且密钥仍是公开占位值 → 拒绝启动。
+     * <p>
+     * 判定「生产」的依据是「没有激活任何 profile」——Spring 默认 profile 惯例下，
+     * 未设 {@code spring.profiles.active} 即视为「未显式区分环境」，此时用公开占位
+     * 密钥上线等于把管理员会话交给任何拿到仓库的人。开发/测试环境应显式激活
+     * {@code dev} profile，不受此限制。
+     */
+    private void enforceProductionSecrets(Environment environment, String jaravelKey, String jwtSecret) {
+        String[] active = environment.getActiveProfiles();
+        if (active.length > 0) {
+            return;  // 激活了 profile（dev/test/prod 等），交给运维显式管理
+        }
+        boolean weakJwt = jwtSecret == null || jwtSecret.isBlank() || DEFAULT_JWT_SECRET.equals(jwtSecret.trim());
+        boolean weakKey = jaravelKey == null || jaravelKey.isBlank() || DEFAULT_JARAVEL_KEY.equals(jaravelKey.trim());
+        if (weakJwt || weakKey) {
+            throw new IllegalStateException(
+                    "[security] 拒绝启动：检测到公开占位密钥（JWT_SECRET / JARAVEL_KEY 未注入）。"
+                    + "生产环境必须经环境变量注入真实随机值（openssl rand -hex 32），"
+                    + "否则管理员 JWT 可被任何人伪造。开发环境请激活 dev profile"
+                    + "（如 java -jar app.jar --spring.profiles.active=dev）。");
+        }
     }
 }

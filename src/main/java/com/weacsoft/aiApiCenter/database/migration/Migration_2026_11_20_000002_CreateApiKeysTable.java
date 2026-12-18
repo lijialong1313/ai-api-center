@@ -31,6 +31,8 @@ public class Migration_2026_11_20_000002_CreateApiKeysTable implements Migration
             table.softDeletes();
             // 索引随建表语句一并创建（Schema.create 会执行 blueprint 收集的索引 SQL）
             table.index("enabled");
+            // vendor 列级 .unique() 是 no-op：key_hash 是唯一鉴权查找键，必须 Blueprint 级建唯一索引。
+            table.unique("key_hash");
         });
     }
 
