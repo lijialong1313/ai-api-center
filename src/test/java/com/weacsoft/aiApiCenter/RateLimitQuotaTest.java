@@ -342,4 +342,34 @@ class RateLimitQuotaTest {
         assertThat(saved.getRpmLimit()).as("RPM 应已改为 50").isEqualTo(50);
         assertThat(saved.getTpmLimit()).as("TPM 传 null 应保持 200").isEqualTo(200);
     }
+
+    @Test
+    @DisplayName("缓存命中也要过限速：配额耗尽后同 prompt 命中缓存仍应 429（中危回归）")
+    void cacheHitStillEnforcesRateLimit() throws Exception {
+        // 本类默认关闭缓存（避免限速用例互相污染），本用例显式开启以覆盖缓存命中路径。
+        responseCacheService.clear();
+        responseCacheService.setEnabled(true);
+
+        // BODY 无 temperature（视为 0，满足缓存条件）；配额 100，每次 total=15。
+        var key = newKeyWithLimits("rl-cache-limit", 100, 0, 0);
+
+        // 第 1 次：放行并写入缓存（MISS）
+        HttpResponse<String> first = post("/v1/chat/completions", key.plaintext(), "rl-sess-cache", BODY);
+        assertThat(first.statusCode()).as("第 1 次应放行").isEqualTo(200);
+        assertThat(first.headers().firstValue("X-Cache")).as("第 1 次应为 MISS").isEmpty();
+        assertThat(upstreamHits.get()).as("第 1 次应到达上游").isEqualTo(1);
+
+        // 把日配额打满（100/100），模拟配额耗尽
+        rateLimitService.injectDailyTokensForTest(key.key().getId(), 100);
+
+        // 第 2 次：同 prompt 会命中缓存，但配额已耗尽，必须 429 而非 X-Cache: HIT
+        HttpResponse<String> second = post("/v1/chat/completions", key.plaintext(), "rl-sess-cache", BODY);
+        assertThat(second.statusCode()).as("配额耗尽后即使命中缓存也应 429").isEqualTo(429);
+        assertThat(second.body()).as("错误体应含 quota").contains("quota");
+        assertThat(second.headers().firstValue("X-Cache"))
+                .as("被限速拒绝时不应标记 X-Cache: HIT")
+                .isEmpty();
+        assertThat(upstreamHits.get()).as("被拒请求不应到达上游，仍只 1 次").isEqualTo(1);
+        assertThat(latestRejectedStatus(key.key().getId())).as("应有 REJECTED 埋点 429").isEqualTo(429);
+    }
 }

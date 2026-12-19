@@ -119,6 +119,18 @@ public class UserAdminService {
             return new UserBrief(u.getId(), u.getStaffNo(), u.getName(), u.getCollege(),
                     u.getRole(), u.getEnabled(), u.getWeight(), u.getLastLoginAt());
         }
+
+        // jblade 的 $u->xxx 语法走 getProperty()：先试 getXxx()/isXxx()，再试同名字段。
+        // Java record 的访问器是 id()/name() 而非 getId()/getName()，字段又是 private，
+        // 故必须补标准 JavaBean getter，否则模板渲染 500（jblade 模板函数未注册）。
+        public Long getId() { return id; }
+        public String getStaffNo() { return staffNo; }
+        public String getName() { return name; }
+        public String getCollege() { return college; }
+        public String getRole() { return role; }
+        public Boolean getEnabled() { return enabled; }
+        public Integer getWeight() { return weight; }
+        public String getLastLoginAt() { return lastLoginAt; }
     }
 
     /** 用户列表转简要信息 */

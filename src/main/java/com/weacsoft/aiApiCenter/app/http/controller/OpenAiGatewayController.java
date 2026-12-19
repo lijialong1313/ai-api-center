@@ -202,7 +202,22 @@ public class OpenAiGatewayController {
         if (cacheKey != null && responseCacheService.isEnabled()) {
             byte[] cached = responseCacheService.get(cacheKey);
             if (cached != null) {
-                log.debug("[gateway] 缓存命中 key={}（跳过准入与转发）", cacheKey);
+                // 缓存命中跳过准入与转发，但仍必须做限速：缓存键不含 keyHash，配额/限速
+                // 耗尽的 Key 靠重复命中同一 prompt 即可绕过限额；A 的缓存也会喂给 B。
+                // 命中未占准入槽位，拒绝时不要调 scheduler.release。
+                RateLimitService.RateLimitResult cachedLimit = rateLimitService.check(
+                        apiKey.getId(), apiKey.getRpmLimit(), apiKey.getTpmLimit(), apiKey.getQuotaTokens());
+                if (!cachedLimit.allowed()) {
+                    requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
+                            sessionId, "REJECTED", 429, null, null, null, null);
+                    return rateLimited(cachedLimit);
+                }
+                // check 放行时预占了 RPM 名额（token=0），必须回填真实 usage——
+                // 否则 TPM 窗口与日配额不计数，命中缓存的请求在限速上完全不计账。
+                TokenUsageParser.TokenUsage cachedUsage = TokenUsageParser.parseNonStreaming(
+                        new String(cached, java.nio.charset.StandardCharsets.UTF_8));
+                rateLimitService.recordUsage(cachedLimit, apiKey.getId(), cachedUsage.total(), apiKey.getQuotaTokens());
+                log.debug("[gateway] 缓存命中 key={}（跳过准入与转发，限速已计账）", cacheKey);
                 ResponseBuilder.RawResponse raw = ResponseBuilder.raw()
                         .status(200)
                         .contentType("application/json")

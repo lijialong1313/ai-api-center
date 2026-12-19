@@ -156,31 +156,9 @@ public class RateLimitService {
         long now = System.nanoTime();
         WindowState window = windows.computeIfAbsent(keyId, k -> new WindowState());
 
-        // RPM 检查：清理过期条目后判断窗口内条目数（含在途请求）
-        if (rpmLimit > 0) {
-            synchronized (window) {
-                evictExpiredLocked(window, now);
-                if (window.entries.size() >= rpmLimit) {
-                    log.debug("[rate-limit] keyId={} RPM 超限：{}/{}（60s 窗口）",
-                            keyId, window.entries.size(), rpmLimit);
-                    return RateLimitResult.rejected("每分钟请求数超限（RPM）", 60, "rpm");
-                }
-            }
-        }
-
-        // TPM 检查：窗口内已累计 token（真实值在 recordUsage 回填）
-        if (tpmLimit > 0) {
-            synchronized (window) {
-                evictExpiredLocked(window, now);
-                if (window.windowTokens >= tpmLimit) {
-                    log.debug("[rate-limit] keyId={} TPM 超限：{}/{}（60s 窗口）",
-                            keyId, window.windowTokens, tpmLimit);
-                    return RateLimitResult.rejected("每分钟 token 数超限（TPM）", 60, "tpm");
-                }
-            }
-        }
-
         // 日配额检查：当日累计 token（跨日自动重置）
+        // 用独立 daily 锁 + AtomicLong，与窗口锁无关；放在窗口预占之前判定，
+        // 避免配额已耗尽却白占一个 RPM 名额。
         if (quotaTokens > 0) {
             DailyQuotaState daily = dailyQuotas.computeIfAbsent(keyId, k -> new DailyQuotaState());
             LocalDate today = LocalDate.now();
@@ -200,12 +178,28 @@ public class RateLimitService {
             }
         }
 
-        // 全部通过：预占一个 RPM 名额（token=0 占位，recordUsage 回填真实值）
+        // RPM 检查 + TPM 检查 + 预占合并进同一个 synchronized(window) 块：
+        // 拆成独立块时，并发请求可能都通过 size/token 检查后才各自 addLast，
+        // 窗口条目数超上限、RPM 硬限制被超发。合并后「检查+预占」原子完成，
+        // evictExpiredLocked 也只调一次。
         WindowEntry entry = null;
-        if (rpmLimit > 0 || tpmLimit > 0) {
-            entry = new WindowEntry(now);
-            synchronized (window) {
-                evictExpiredLocked(window, now);
+        synchronized (window) {
+            evictExpiredLocked(window, now);
+            // RPM 检查：窗口内条目数（含在途请求）
+            if (rpmLimit > 0 && window.entries.size() >= rpmLimit) {
+                log.debug("[rate-limit] keyId={} RPM 超限：{}/{}（60s 窗口）",
+                        keyId, window.entries.size(), rpmLimit);
+                return RateLimitResult.rejected("每分钟请求数超限（RPM）", 60, "rpm");
+            }
+            // TPM 检查：窗口内已累计 token（真实值在 recordUsage 回填）
+            if (tpmLimit > 0 && window.windowTokens >= tpmLimit) {
+                log.debug("[rate-limit] keyId={} TPM 超限：{}/{}（60s 窗口）",
+                        keyId, window.windowTokens, tpmLimit);
+                return RateLimitResult.rejected("每分钟 token 数超限（TPM）", 60, "tpm");
+            }
+            // 全部通过：预占一个 RPM 名额（token=0 占位，recordUsage 回填真实值）
+            if (rpmLimit > 0 || tpmLimit > 0) {
+                entry = new WindowEntry(now);
                 window.entries.addLast(entry);
             }
         }

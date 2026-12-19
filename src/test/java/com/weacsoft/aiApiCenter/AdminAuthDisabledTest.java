@@ -63,6 +63,15 @@ class AdminAuthDisabledTest {
     }
 
     @Test
+    @DisplayName("免认证：用户与权重页可访问（UserBrief record 缺 getter / 点号访问器会 500）")
+    void usersManagePageIsAccessibleWithoutLogin() throws Exception {
+        // 视觉验收实测 /admin/users-manage 曾 500：模板用 $u.id() 被 jblade 当成
+        // 未注册函数调用。修复为 $u->getId() 并给 UserBrief record 补 JavaBean getter。
+        // 这里锁住该页面在免认证下可渲染，防止回归。
+        mockMvc.perform(get("/admin/users-manage")).andExpect(status().isOk());
+    }
+
+    @Test
     @DisplayName("免认证：/admin/me 返回虚拟管理员而不是 401（页面靠它显示当前用户）")
     void meReturnsMockAdmin() throws Exception {
         mockMvc.perform(get("/admin/me"))
