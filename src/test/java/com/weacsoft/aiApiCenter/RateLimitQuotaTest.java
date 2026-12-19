@@ -47,6 +47,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @org.springframework.test.context.ActiveProfiles("test")
 class RateLimitQuotaTest {
+    private static final String VALID_BODY = "{\"model\":\"qwen\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
+    private static final String VALID_STREAM_BODY = "{\"model\":\"qwen\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"stream\":true}";
 
     @Autowired
     private ApiKeyService apiKeyService;
@@ -189,7 +191,7 @@ class RateLimitQuotaTest {
             throws Exception {
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(gatewayUrl(path)))
                 .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(body == null ? "{}" : body));
+                .POST(HttpRequest.BodyPublishers.ofString(body == null ? VALID_BODY : body));
         if (apiKey != null) {
             builder.header("Authorization", "Bearer " + apiKey);
         }

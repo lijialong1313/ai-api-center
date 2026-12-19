@@ -49,6 +49,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @org.springframework.test.context.ActiveProfiles("test")
 class OpenAiGatewayRetryTest {
+    private static final String VALID_BODY = "{\"model\":\"qwen\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
+    private static final String VALID_STREAM_BODY = "{\"model\":\"qwen\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"stream\":true}";
 
     @Autowired
     private ApiKeyService apiKeyService;
@@ -365,7 +367,7 @@ class OpenAiGatewayRetryTest {
                         URI.create("http://127.0.0.1:" + port + "/v1/chat/completions"))
                 .header("Content-Type", "application/json")
                 .timeout(Duration.ofSeconds(30))
-                .POST(HttpRequest.BodyPublishers.ofString(body == null ? "{}" : body));
+                .POST(HttpRequest.BodyPublishers.ofString(body == null ? VALID_BODY : body));
         if (apiKey != null) {
             builder.header("Authorization", "Bearer " + apiKey);
         }
@@ -384,7 +386,7 @@ class OpenAiGatewayRetryTest {
         backendBReturns200();
         var key = newKey("retry-5xx");
 
-        HttpResponse<String> response = post(key.plaintext(), "retry-sess-1", "{}");
+        HttpResponse<String> response = post(key.plaintext(), "retry-sess-1", VALID_BODY);
 
         assertThat(response.statusCode()).as("重试到健康后端应 200").isEqualTo(200);
         assertThat(response.body()).contains("chatcmpl-retry");
@@ -399,7 +401,7 @@ class OpenAiGatewayRetryTest {
         backendBReturns500();
         var key = newKey("retry-耗尽");
 
-        HttpResponse<String> response = post(key.plaintext(), "retry-sess-2", "{}");
+        HttpResponse<String> response = post(key.plaintext(), "retry-sess-2", VALID_BODY);
 
         assertThat(response.statusCode()).as("重试耗尽应透传上游 500").isEqualTo(500);
         assertThat(response.body()).contains("内部错误");
@@ -417,7 +419,7 @@ class OpenAiGatewayRetryTest {
         backendBReturns200();
         var key = newKey("retry-4xx");
 
-        HttpResponse<String> response = post(key.plaintext(), "retry-sess-3", "{}");
+        HttpResponse<String> response = post(key.plaintext(), "retry-sess-3", VALID_BODY);
 
         assertThat(response.statusCode()).as("400 应原样透传").isEqualTo(400);
         assertThat(response.body()).contains("参数错误");
@@ -433,7 +435,7 @@ class OpenAiGatewayRetryTest {
         var key = newKey("retry-流式前");
 
         HttpResponse<String> response = post(key.plaintext(), "retry-sess-stream",
-                "{\"stream\":true}");
+                VALID_STREAM_BODY);
 
         assertThat(response.statusCode()).as("重试后应 200").isEqualTo(200);
         assertThat(response.headers().firstValue("Content-Type").orElse(""))
@@ -461,7 +463,7 @@ class OpenAiGatewayRetryTest {
         var key = newKey("retry-流式后");
 
         HttpResponse<String> response = post(key.plaintext(), "retry-sess-stream2",
-                "{\"stream\":true}");
+                VALID_STREAM_BODY);
 
         // 首字节已写出：失败不再重试，客户端收到已写出的部分流（chunk:0），
         // 流以异常终止（无 [DONE]）。网关不向客户端伪造完整响应。
@@ -491,7 +493,7 @@ class OpenAiGatewayRetryTest {
         backendBReturns200();
         var key = newKey("retry-连接");
 
-        HttpResponse<String> response = post(key.plaintext(), "retry-sess-conn", "{}");
+        HttpResponse<String> response = post(key.plaintext(), "retry-sess-conn", VALID_BODY);
 
         assertThat(response.statusCode()).as("重试到健康后端应 200").isEqualTo(200);
         assertThat(response.body()).contains("chatcmpl-retry");

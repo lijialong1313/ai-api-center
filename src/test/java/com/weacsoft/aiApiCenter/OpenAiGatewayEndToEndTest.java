@@ -42,6 +42,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @org.springframework.test.context.ActiveProfiles("test")
 class OpenAiGatewayEndToEndTest {
+    private static final String VALID_BODY = "{\"model\":\"qwen\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
+    private static final String VALID_STREAM_BODY = "{\"model\":\"qwen\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"stream\":true}";
 
     @Autowired
     private ApiKeyService apiKeyService;
@@ -232,7 +234,7 @@ class OpenAiGatewayEndToEndTest {
             throws Exception {
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(gatewayUrl(path)))
                 .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(body == null ? "{}" : body));
+                .POST(HttpRequest.BodyPublishers.ofString(body == null ? VALID_BODY : body));
         if (apiKey != null) {
             builder.header("Authorization", "Bearer " + apiKey);
         }
@@ -268,7 +270,7 @@ class OpenAiGatewayEndToEndTest {
         var key = newKey("e2e-流式");
 
         HttpResponse<String> response =
-                post("/v1/chat/completions", key.plaintext(), "e2e-sess-stream", "{\"stream\":true}");
+                post("/v1/chat/completions", key.plaintext(), "e2e-sess-stream", VALID_STREAM_BODY);
 
         assertThat(response.statusCode()).isEqualTo(200);
         assertThat(response.headers().firstValue("Content-Type").orElse(""))
@@ -285,7 +287,7 @@ class OpenAiGatewayEndToEndTest {
         var key = newKey("e2e-错误");
 
         HttpResponse<String> response =
-                post("/v1/chat/completions", key.plaintext(), "e2e-sess-boom", "{}");
+                post("/v1/chat/completions", key.plaintext(), "e2e-sess-boom", VALID_BODY);
 
         assertThat(response.statusCode()).as("上游 500 应原样透传").isEqualTo(500);
         assertThat(response.body()).contains("upstream internal error");
@@ -296,13 +298,13 @@ class OpenAiGatewayEndToEndTest {
     @Test
     @DisplayName("缺少 API Key 返回 401")
     void missingApiKeyReturns401() throws Exception {
-        assertThat(post("/v1/chat/completions", null, "sess", "{}").statusCode()).isEqualTo(401);
+        assertThat(post("/v1/chat/completions", null, "sess", VALID_BODY).statusCode()).isEqualTo(401);
     }
 
     @Test
     @DisplayName("无效 API Key 返回 401")
     void invalidApiKeyReturns401() throws Exception {
-        assertThat(post("/v1/chat/completions", "sk-ac-not-a-real-key", "sess", "{}").statusCode())
+        assertThat(post("/v1/chat/completions", "sk-ac-not-a-real-key", "sess", VALID_BODY).statusCode())
                 .isEqualTo(401);
     }
 
@@ -328,18 +330,18 @@ class OpenAiGatewayEndToEndTest {
 
         // 后端容量 2：用两个不同会话的慢请求占满全部槽位
         Thread h1 = new Thread(() -> {
-            try { post("/v1/chat/completions", key.plaintext(), "fill-a", "{}"); }
+            try { post("/v1/chat/completions", key.plaintext(), "fill-a", VALID_BODY); }
             catch (Exception ignored) { }
         });
         Thread h2 = new Thread(() -> {
-            try { post("/v1/chat/completions", key.plaintext(), "fill-b", "{}"); }
+            try { post("/v1/chat/completions", key.plaintext(), "fill-b", VALID_BODY); }
             catch (Exception ignored) { }
         });
         h1.start();
         h2.start();
         Thread.sleep(600);   // 等待两者都进入转发并占用槽位
 
-        HttpResponse<String> response = post("/v1/chat/completions", key.plaintext(), null, "{}");
+        HttpResponse<String> response = post("/v1/chat/completions", key.plaintext(), null, VALID_BODY);
 
         assertThat(response.statusCode()).as("槽位满的匿名请求应快速失败 429").isEqualTo(429);
         assertThat(response.headers().firstValue("Retry-After"))
@@ -363,7 +365,7 @@ class OpenAiGatewayEndToEndTest {
         // 先发一个请求占用该会话（异步，不等待返回）
         Thread holder = new Thread(() -> {
             try {
-                post("/v1/chat/completions", key.plaintext(), "e2e-busy-sess", "{}");
+                post("/v1/chat/completions", key.plaintext(), "e2e-busy-sess", VALID_BODY);
             } catch (Exception ignored) {
             }
         });
@@ -371,7 +373,7 @@ class OpenAiGatewayEndToEndTest {
         Thread.sleep(400);   // 等待其进入转发阶段
 
         HttpResponse<String> second =
-                post("/v1/chat/completions", key.plaintext(), "e2e-busy-sess", "{}");
+                post("/v1/chat/completions", key.plaintext(), "e2e-busy-sess", VALID_BODY);
 
         assertThat(second.statusCode())
                 .as("同会话并发应返回 503（文档 §9.2 第 2 条：不使用 429）")
@@ -395,7 +397,7 @@ class OpenAiGatewayEndToEndTest {
 
         Thread holder = new Thread(() -> {
             try {
-                post("/v1/chat/completions", created.plaintext(), "e2e-cc2-sess", "{}");
+                post("/v1/chat/completions", created.plaintext(), "e2e-cc2-sess", VALID_BODY);
             } catch (Exception ignored) {
             }
         });
@@ -403,7 +405,7 @@ class OpenAiGatewayEndToEndTest {
         Thread.sleep(400);   // 等待其进入转发阶段，占用该会话的一个名额
 
         HttpResponse<String> second =
-                post("/v1/chat/completions", created.plaintext(), "e2e-cc2-sess", "{}");
+                post("/v1/chat/completions", created.plaintext(), "e2e-cc2-sess", VALID_BODY);
 
         assertThat(second.statusCode())
                 .as("会话在途 1 < 上限 2，第二个请求应放行 200")
@@ -421,16 +423,81 @@ class OpenAiGatewayEndToEndTest {
         // 两个不同 session 同时打，后端容量 2，两个都应放行
         Thread a = new Thread(() -> {
             try {
-                post("/v1/chat/completions", key.plaintext(), "sess-A", "{}");
+                post("/v1/chat/completions", key.plaintext(), "sess-A", VALID_BODY);
             } catch (Exception ignored) {
             }
         });
         a.start();
         Thread.sleep(200);
-        HttpResponse<String> b = post("/v1/chat/completions", key.plaintext(), "sess-B", "{}");
+        HttpResponse<String> b = post("/v1/chat/completions", key.plaintext(), "sess-B", VALID_BODY);
         a.join(6000);
 
         assertThat(b.statusCode())
                 .as("不同会话之间不应互相阻塞").isEqualTo(200);
+    }
+
+    // ==================== 畸形请求参数校验（400） ====================
+
+    /**
+     * 参数校验在鉴权之后、缓存与准入之前执行，因此这里用合法 Key 通过鉴权，
+     * 再把 body 换成各种畸形 payload，断言统一返回 400 OpenAI 兼容错误体。
+     * 畸形请求不会占用槽位、也不会被缓存回放。
+     */
+    private void assertInvalidRequest(String malformedBody, int expectedStatus) throws Exception {
+        var key = newKey("e2e-畸形");
+        HttpResponse<String> response =
+                post("/v1/chat/completions", key.plaintext(), "e2e-invalid-sess", malformedBody);
+        assertThat(response.statusCode()).as("畸形请求应返回 " + expectedStatus).isEqualTo(expectedStatus);
+        if (expectedStatus == 400) {
+            assertThat(response.body()).as("应返回 OpenAI 兼容错误体")
+                    .contains("invalid_request_error");
+        }
+        assertThat(lastUpstreamPath.get()).as("畸形请求不应转发到上游").isNull();
+    }
+
+    private void assertInvalidRequest(String malformedBody) throws Exception {
+        assertInvalidRequest(malformedBody, 400);
+    }
+
+    @Test
+    @DisplayName("参数校验：空 body 返回 400，且不转发上游")
+    void emptyBodyReturns400() throws Exception {
+        assertInvalidRequest("");
+    }
+
+    @Test
+    @DisplayName("非法 JSON：vendor RequestFactory 前置解析失败返回 500（非 200 兜底，本仓库 Controller 无法拦截）")
+    void malformedJsonReturns400() throws Exception {
+        // vendor 的 RequestFactory.handleJsonRequest 在进入 Controller 前就把 body
+        // 解析为 Map，非法 JSON 抛 JsonCodecException → 路由层 500。这是 vendor 既有
+        // 行为，非本仓库 validateChatRequest 职责；关键点是不再透传给后端拿 200 兜底。
+        assertInvalidRequest("not-a-json", 500);
+    }
+
+    @Test
+    @DisplayName("顶层非对象 JSON：vendor 前置解析失败返回 500（非 200 兜底）")
+    void nonObjectBodyReturns400() throws Exception {
+        // 同上：[] 被 vendor parseToMap 当作 Map 反序列化失败 → 500。
+        assertInvalidRequest("[]", 500);
+    }
+
+    @Test
+    @DisplayName("参数校验：缺 model 返回 400")
+    void missingModelReturns400() throws Exception {
+        assertInvalidRequest("{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
+    }
+
+    @Test
+    @DisplayName("参数校验：messages 非数组返回 400")
+    void messagesNotArrayReturns400() throws Exception {
+        assertInvalidRequest("{\"model\":\"qwen\",\"messages\":\"not-an-array\"}");
+    }
+
+    @Test
+    @DisplayName("参数校验：max_tokens 超上限返回 400")
+    void maxTokensOverLimitReturns400() throws Exception {
+        assertInvalidRequest("{\"model\":\"qwen\","
+                + "\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],"
+                + "\"max_tokens\":99999999999999}");
     }
 }

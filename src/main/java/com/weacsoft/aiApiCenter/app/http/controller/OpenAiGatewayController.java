@@ -88,6 +88,12 @@ public class OpenAiGatewayController {
      */
     private static final long DEFAULT_RETRY_BACKOFF_MILLIS = 500L;
 
+    /** 网关接受的最大 max_tokens：挡住明显异常的超大值（如 999999999），正常场景远低于此 */
+    private static final long MAX_MAX_TOKENS = 1_000_000L;
+
+    /** 参数校验只针对对话补全端点，其它 /v1/** 端点 body 结构不同，不做 chat 校验 */
+    private static final String CHAT_COMPLETIONS_PATH = "/v1/chat/completions";
+
     /** 看门狗守护线程池：每个在途流一个线程，流结束即退出，不阻塞 JVM 关闭 */
     private final java.util.concurrent.ScheduledExecutorService streamWatchdog =
             java.util.concurrent.Executors.newScheduledThreadPool(2, r -> {
@@ -187,6 +193,16 @@ public class OpenAiGatewayController {
         // token 记账（功能一）：流式请求在转发前注入 stream_options.include_usage=true，
         // 使上游在最后一块 SSE 帧里附带 usage；注入后 body 变化，估算须基于注入后的 body。
         byte[] body = readBody(request);
+
+        // ---------- 3.1 参数校验（仅 chat/completions）：畸形请求直接 400，不进准入/转发 ----------
+        // 缺 model、messages 非数组、空 body、max_tokens 超上限等，按 OpenAI 兼容语义
+        // 返回 invalid_request_error（400），而非透传给后端拿兜底 200。
+        // 只校验 chat/completions——其它 /v1/** 端点 body 结构不同，避免误伤。
+        Response invalid = validateChatRequest(request, body);
+        if (invalid != null) {
+            return invalid;
+        }
+
         final boolean sseRequested = detectSseRequest(request, body);
         if (sseRequested) {
             body = injectIncludeUsage(body);
@@ -885,6 +901,63 @@ public class OpenAiGatewayController {
     private byte[] readBody(Request request) {
         byte[] cached = request.rawBody();
         return cached == null ? new byte[0] : cached;
+    }
+
+    /**
+     * chat/completions 请求参数校验（网关入口）：畸形请求直接返回 400，不进准入/限速/转发。
+     *
+     * <p>OpenAI 兼容网关对明显畸形的请求应在入口就以 {@code invalid_request_error} 拒绝，
+     * 而不是透传给后端、由后端兜底成 200。校验四条：空 body、非法 JSON、缺/非法的
+     * {@code model}、缺/非数组的 {@code messages}、超上限的 {@code max_tokens}。
+     * 只校验 chat/completions——其它 {@code /v1/**} 端点 body 结构不同，避免误伤。
+     *
+     * @return {@code null} 表示参数合法；非 null 为应直接返回的 400 响应
+     */
+    private Response validateChatRequest(Request request, byte[] body) {
+        String rawPath = request.path();
+        if (rawPath == null) {
+            return null;
+        }
+        int q = rawPath.indexOf('?');
+        String path = q >= 0 ? rawPath.substring(0, q) : rawPath;
+        if (!CHAT_COMPLETIONS_PATH.equals(path)) {
+            return null;
+        }
+        if (body == null || body.length == 0) {
+            return invalidRequest("请求体为空");
+        }
+        JsonNode root;
+        try {
+            root = MAPPER.readTree(body);
+        } catch (Exception e) {
+            return invalidRequest("请求体不是合法 JSON");
+        }
+        if (root == null || !root.isObject()) {
+            return invalidRequest("请求体必须是 JSON 对象");
+        }
+        JsonNode model = root.get("model");
+        if (model == null || !model.isTextual() || model.asText().isBlank()) {
+            return invalidRequest("缺少或非法的 model 参数");
+        }
+        JsonNode messages = root.get("messages");
+        if (messages == null || !messages.isArray()) {
+            return invalidRequest("缺少或非法的 messages 参数");
+        }
+        JsonNode maxTokens = root.get("max_tokens");
+        if (maxTokens != null && maxTokens.isNumber() && maxTokens.asLong() > MAX_MAX_TOKENS) {
+            return invalidRequest("max_tokens 超过上限");
+        }
+        return null;
+    }
+
+    /** OpenAI 兼容的 400 参数错误体：{@code invalid_request_error} */
+    private static Response invalidRequest(String message) {
+        ResponseBuilder.RawResponse raw = ResponseBuilder.raw()
+                .status(400)
+                .contentType("application/json;charset=utf-8");
+        raw.body("{\"error\":{\"message\":\"" + message
+                + "\",\"type\":\"invalid_request_error\"}}");
+        return raw;
     }
 
     private String methodOf(Request request) {

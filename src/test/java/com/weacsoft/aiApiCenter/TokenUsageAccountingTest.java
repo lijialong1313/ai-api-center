@@ -44,6 +44,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @org.springframework.test.context.ActiveProfiles("test")
 class TokenUsageAccountingTest {
+    private static final String VALID_BODY = "{\"model\":\"qwen\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
+    private static final String VALID_STREAM_BODY = "{\"model\":\"qwen\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"stream\":true}";
 
     @Autowired
     private ApiKeyService apiKeyService;
@@ -173,7 +175,7 @@ class TokenUsageAccountingTest {
             throws Exception {
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(gatewayUrl(path)))
                 .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(body == null ? "{}" : body));
+                .POST(HttpRequest.BodyPublishers.ofString(body == null ? VALID_BODY : body));
         if (apiKey != null) {
             builder.header("Authorization", "Bearer " + apiKey);
         }
@@ -224,7 +226,7 @@ class TokenUsageAccountingTest {
         var key = newKey("tok-无usage");
 
         HttpResponse<String> response = post("/v1/chat/completions", key.plaintext(), "tok-sess-2",
-                "{\"model\":\"qwen\"}");
+                VALID_BODY);
 
         assertThat(response.statusCode()).as("无 usage 不应阻断请求").isEqualTo(200);
 
@@ -241,7 +243,7 @@ class TokenUsageAccountingTest {
         var key = newKey("tok-流式");
 
         HttpResponse<String> response = post("/v1/chat/completions", key.plaintext(), "tok-sess-3",
-                "{\"model\":\"qwen\",\"stream\":true}");
+                VALID_STREAM_BODY);
 
         assertThat(response.statusCode()).isEqualTo(200);
         assertThat(response.body()).contains("[DONE]");
