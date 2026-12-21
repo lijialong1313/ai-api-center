@@ -85,9 +85,13 @@ public class AdmissionState {
             return true;
         }
 
+        // 会话名额是否真的由本次请求取得，供第 2 步失败时条件回滚。
+        // 未占会话名额（sessionId 空或 sessionLimit<=0）时若无条件 rollbackSession，
+        // 会误扣其他在途请求的会话计数，导致实际并发超 sessionLimit。
+        final boolean[] sessionAcquired = {false};
+
         // 1) 会话名额：compute 是原子的「读-判-写」，同一会话最多 sessionLimit 个在途
         if (sessionId != null && !sessionId.isBlank() && sessionLimit > 0) {
-            final boolean[] sessionAcquired = {false};
             inflightSessions.compute(sessionId, (key, current) -> {
                 int used = current == null ? 0 : current;
                 if (used < sessionLimit) {
@@ -105,7 +109,9 @@ public class AdmissionState {
         int capacity = capacityOf(backendId);
         if (capacity <= 0) {
             // 后端容量为 0 或未配置：不参与调度，回滚会话名额
-            rollbackSession(sessionId);
+            if (sessionAcquired[0]) {
+                rollbackSession(sessionId);
+            }
             return false;
         }
         final boolean[] acquired = {false};
@@ -118,7 +124,9 @@ public class AdmissionState {
             return used;
         });
         if (!acquired[0]) {
-            rollbackSession(sessionId);
+            if (sessionAcquired[0]) {
+                rollbackSession(sessionId);
+            }
             return false;
         }
 

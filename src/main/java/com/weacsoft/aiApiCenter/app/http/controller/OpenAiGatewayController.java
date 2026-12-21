@@ -457,22 +457,23 @@ public class OpenAiGatewayController {
         // token 记账载体（流式）：[0]=prompt_tokens，[1]=completion_tokens。
         // 透传循环内写入，finally 落库时读取。数组承载以跨越 lambda 的 effectively-final 约束。
         final int[] usageHolder = new int[2];
-        java.util.concurrent.ScheduledFuture<?> watchdogFuture = streamWatchdog.scheduleAtFixedRate(() -> {
-            long idleSeconds = (System.nanoTime() - lastByteAt.get()) / 1_000_000_000L;
-            if (idleSeconds >= STREAM_IDLE_TIMEOUT_SECONDS && watchdogFired.compareAndSet(false, true)) {
-                log.warn("[gateway] 流空闲看门狗触发 backend={} idle={}s requestId={} —— 关闭上游流释放槽位",
-                        servedBackend[0].getBackendId(), idleSeconds, requestId);
-                try {
-                    if (streamHolder[0] != null) {
-                        streamHolder[0].close();   // 令阻塞中的 in.read 抛 IOException
-                    }
-                } catch (Exception ignore) {
-                    // 流可能已被透传线程关闭；忽略重复关闭异常
-                }
-            }
-        }, STREAM_IDLE_TIMEOUT_SECONDS, STREAM_IDLE_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS);
-
         Response response = ResponseBuilder.stream(status, contentType, outputStream -> {
+            // 看门狗在 writeTo 内调度：只有真正开始消费流时才注册定时任务，
+            // 避免「响应已构造但客户端未消费流」或构造失败时 ScheduledFuture 永不取消而累积泄漏。
+            java.util.concurrent.ScheduledFuture<?> watchdogFuture = streamWatchdog.scheduleAtFixedRate(() -> {
+                long idleSeconds = (System.nanoTime() - lastByteAt.get()) / 1_000_000_000L;
+                if (idleSeconds >= STREAM_IDLE_TIMEOUT_SECONDS && watchdogFired.compareAndSet(false, true)) {
+                    log.warn("[gateway] 流空闲看门狗触发 backend={} idle={}s requestId={} —— 关闭上游流释放槽位",
+                            servedBackend[0].getBackendId(), idleSeconds, requestId);
+                    try {
+                        if (streamHolder[0] != null) {
+                            streamHolder[0].close();   // 令阻塞中的 in.read 抛 IOException
+                        }
+                    } catch (Exception ignore) {
+                        // 流可能已被透传线程关闭；忽略重复关闭异常
+                    }
+                }
+            }, STREAM_IDLE_TIMEOUT_SECONDS, STREAM_IDLE_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS);
             // 流式重试状态机：wroteToClient 为首字节边界——一旦向客户端写出任何字节，
             // 客户端已收到部分内容，此后失败不再重试（重试会导致重复内容）。
             HttpResponse<InputStream> currentStream = initialStreamResponse;
