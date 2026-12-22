@@ -218,6 +218,28 @@ public class StatsService {
         public long totalTokens() {
             return promptTokenSum + completionTokenSum;
         }
+
+        /**
+         * 7 天总 token 消耗（百万 M 单位，double）。
+         * <p>
+         * 模板 {@code sprintf('%.2f', ...)} 只接受 Float/Double/BigDecimal；
+         * 若用 {@code totalTokens()/1000000.0} 经 jblade 的 {@code div()} 在整除时
+         * 会被 {@code simplify()} 化简成 Long，%f 遇 Long 抛 IllegalFormatConversionException。
+         * 故显式返回 double，杜绝整除路径。
+         */
+        public double totalTokensM() {
+            return totalTokens() / 1_000_000.0;
+        }
+
+        /** 7 天输入 token（百万 M 单位，double），杜绝整除化简成 Long 的 %f 崩溃面 */
+        public double promptTokensM() {
+            return promptTokenSum / 1_000_000.0;
+        }
+
+        /** 7 天输出 token（百万 M 单位，double），杜绝整除化简成 Long 的 %f 崩溃面 */
+        public double completionTokensM() {
+            return completionTokenSum / 1_000_000.0;
+        }
     }
 
     /** 单用户用量 */
@@ -244,6 +266,18 @@ public class StatsService {
 
         public long totalTokens() {
             return promptTokens + completionTokens;
+        }
+
+        /**
+         * 单模型总 token（百万 M 单位，double）。
+         * <p>
+         * 模板 {@code sprintf('%.2f', ...)} 只接受 Float/Double/BigDecimal；
+         * 用 {@code totalTokens()/1000000.0} 经 jblade {@code div()} 整除时会被
+         * {@code simplify()} 化简成 Long，%f 遇 Long 抛 IllegalFormatConversionException。
+         * 显式返回 double 杜绝整除路径。
+         */
+        public double totalTokensM() {
+            return totalTokens() / 1_000_000.0;
         }
     }
 }

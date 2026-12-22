@@ -77,7 +77,7 @@
             </td>
             <td>
                 @if($u != null)
-                <span class="mono">{{ sprintf('%.2f', $u->totalTokens() / 1000000.0) }} M token</span><br>
+                <span class="mono">{{ sprintf('%.2f', $u->totalTokensM()) }} M token</span><br>
                 <span class="muted" style="font-size:11px">{{ $u->requests }} 次请求</span>
                 @else
                 <span class="muted">—</span>
@@ -122,7 +122,7 @@
 </div>
 
 {{-- 新建模型对话框 --}}
-<div id="createModelDialog" class="md-dialog-overlay" style="display:none">
+<div id="createModelDialog" class="md-dialog-overlay">
     <div class="md-dialog">
         <h3 class="md-dialog-title">添加模型</h3>
         <form method="post" action="/admin/models">
@@ -171,7 +171,7 @@
 </div>
 
 {{-- 编辑模型对话框 --}}
-<div id="editModelDialog" class="md-dialog-overlay" style="display:none">
+<div id="editModelDialog" class="md-dialog-overlay">
     <div class="md-dialog">
         <h3 class="md-dialog-title">编辑模型</h3>
         <form method="post" action="/admin/models/update" id="editModelForm">

@@ -180,6 +180,32 @@ class AdminStatsModelsFixTest {
         }
     }
 
+    @Test
+    @DisplayName("② /admin/models：新建/编辑弹窗 div 不带内联 display:none（mdToggleDialog 才能打开）")
+    void modelDialogsHaveNoInlineDisplayNone() throws Exception {
+        String html = page("/admin/models");
+        // 修复前：两个弹窗 div 带内联 style="display:none"，优先级压过 CSS .open{display:flex}，
+        // mdToggleDialog 只 toggle('open') class 不移除内联样式 → 弹窗永远打不开。
+        // 修复：删掉内联 style，与其他页面（users/backends/api-keys）裸 class="md-dialog-overlay" 一致。
+        String createDiv = extractDiv(html, "createModelDialog");
+        String editDiv = extractDiv(html, "editModelDialog");
+        assertThat(createDiv).doesNotContain("display:none");
+        assertThat(editDiv).doesNotContain("display:none");
+        // 两个弹窗都必须存在且只带 md-dialog-overlay class（无内联 style 覆盖）
+        assertThat(html).contains("id=\"createModelDialog\" class=\"md-dialog-overlay\">");
+        assertThat(html).contains("id=\"editModelDialog\" class=\"md-dialog-overlay\">");
+    }
+
+    /** 从渲染 HTML 里取出 id 所在的那个 <div ...> 开始标签片段（用于断言其属性） */
+    private static String extractDiv(String html, String id) {
+        int idx = html.indexOf("id=\"" + id + "\"");
+        assertThat(idx).as("弹窗 id=%s 应存在于渲染结果", id).isNotNegative();
+        int start = html.lastIndexOf('<', idx);
+        int end = html.indexOf('>', idx);
+        assertThat(end).as("id=%s 所在 div 应有结束 >", id).isNotNegative();
+        return html.substring(start, end + 1);
+    }
+
     // ==================== 3. 获取模型（discover-models） ====================
 
     @Test
