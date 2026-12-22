@@ -378,6 +378,36 @@ public class AdminController {
         return ResponseBuilder.redirect("/admin/backends?message=" + urlEncode(message));
     }
 
+    /**
+     * 模型自动发现（Bug3 修复）：GET 后端 {@code baseUrl + /v1/models}（带上游 Key 鉴权），
+     * 把上游实际承载的模型清单与上下文长度回填到 {@code models_json} / {@code context_length}。
+     * <p>
+     * 与 {@link #healthCheckBackend(Request)} 的顺带发现不同，本接口是显式触发、结果如实返回：
+     * 成功返回 {@code {success:true, models:[...], contextLength:...}}，失败（401/无端点/非法 JSON）
+     * 返回 HTTP 200 + {@code {success:false, message:...}}，不抛 500。
+     */
+    public Response discoverBackendModels(Request request) {
+        Long id = parseLong(request.input("id"));
+        if (id == null) {
+            return ResponseBuilder.error(400, "缺少 id");
+        }
+        BackendPool pool = backendPoolService.get(id);
+        if (pool == null) {
+            return ResponseBuilder.error(404, "后端不存在");
+        }
+        BackendPoolService.DiscoveryResult r = backendPoolService.discoverForAdmin(pool);
+        java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("success", r.ok());
+        if (r.ok()) {
+            out.put("models", r.names());
+            out.put("contextLength", r.contextLength());
+            out.put("message", "发现 " + r.names().size() + " 个模型，已回填");
+        } else {
+            out.put("message", r.detail());
+        }
+        return ResponseBuilder.json(out);
+    }
+
     // ==================== 模型管理（定价 / 计费 / 用量） ====================
 
     /** 模型列表页：注册表 + 每模型 7 天用量/费用聚合。 */

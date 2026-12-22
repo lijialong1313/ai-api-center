@@ -95,6 +95,38 @@
                             onclick="mdToggleDialog('editBackendDialog-{{ $backend->getId() }}')">
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
                     </button>
+                    <form method="post" action="/admin/backends/discover-models/{{ $backend->getId() }}" id="discoverForm-{{ $backend->getId() }}">
+                        <button type="submit" class="md-icon-btn md-icon-btn--sm" title="获取模型（自动发现上游承载的模型并回填清单）" aria-label="获取模型">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm0 18a8 8 0 110-16 8 8 0 010 16zm1-13h-2v4H7v2h4v4h2v-4h4v-2h-4V7z"/></svg>
+                        </button>
+                    </form>
+                    {{-- 获取模型：AJAX 提交，成功后就地提示并刷新页面以显示回填的模型清单 --}}
+                    <script>
+                    (function () {
+                        var f = document.getElementById('discoverForm-{{ $backend->getId() }}');
+                        if (!f) return;
+                        f.addEventListener('submit', function (e) {
+                            e.preventDefault();
+                            var btn = f.querySelector('button');
+                            if (btn) { btn.disabled = true; btn.title = '发现中…'; }
+                            fetch(f.action, { method: 'POST', headers: { 'Accept': 'application/json' } })
+                                .then(function (r) { return r.json(); })
+                                .then(function (j) {
+                                    if (j && j.success) {
+                                        alert('发现成功：' + (j.message || (j.models || []).join(', ')));
+                                        location.reload();
+                                    } else {
+                                        alert('发现失败：' + ((j && j.message) || '未知错误'));
+                                        if (btn) { btn.disabled = false; btn.title = '获取模型'; }
+                                    }
+                                })
+                                .catch(function (err) {
+                                    alert('发现失败：' + err);
+                                    if (btn) { btn.disabled = false; btn.title = '获取模型'; }
+                                });
+                        });
+                    })();
+                    </script>
                     <form method="post" action="/admin/backends/health-check">
                         <input type="hidden" name="id" value="{{ $backend->getId() }}">
                         <button type="submit" class="md-icon-btn md-icon-btn--sm" title="立即健康检查" aria-label="立即健康检查">
@@ -174,6 +206,11 @@
                         <input class="md-input" type="number" name="minLevel" value="0" min="0" max="99">
                         <div class="md-hint">仅服务等级 ≥ 该值的 Key</div>
                     </div>
+                    <div class="md-field md-field--full">
+                        <label>模型清单（models_json）</label>
+                        <input class="md-input" type="text" name="models" placeholder='["qwen3.8-27b"]' value="">
+                        <div class="md-hint">该后端承载的模型名（JSON 数组）；可在添加后用「获取模型」自动发现并回填</div>
+                    </div>
                 </div>
             </div>
             <div class="md-dialog-actions">
@@ -240,6 +277,11 @@
                         <label>最低 Key 等级</label>
                         <input class="md-input" type="number" name="minLevel" value="{{ $backend->getMinLevel() }}" min="0" max="99">
                         <div class="md-hint">仅服务等级 ≥ 该值的 Key</div>
+                    </div>
+                    <div class="md-field md-field--full">
+                        <label>模型清单（models_json）</label>
+                        <input class="md-input" type="text" name="models" value="{{ $backend->getModelsJson() }}" placeholder='["qwen3.8-27b"]'>
+                        <div class="md-hint">该后端承载的模型名（JSON 数组）；点列表里的「获取模型」可自动发现并回填</div>
                     </div>
                 </div>
             </div>

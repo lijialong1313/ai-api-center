@@ -333,55 +333,125 @@ public class BackendPoolService {
      */
     private void discoverModels(BackendPool pool) {
         try {
-            String base = normalizeBaseUrl(pool.getBaseUrl());
-            if (base == null || base.isBlank()) {
+            DiscoveryResult r = fetchModels(pool);
+            if (!r.ok()) {
+                log.debug("[backend] 模型自动发现未成功（忽略）: backendId={} detail={}",
+                        pool.getBackendId(), r.detail());
                 return;
             }
-            RestClient client = RestClient.builder()
-                    .baseUrl(base)
-                    .requestFactory(requestFactory())
-                    .build();
-            String body = client.get().uri("/v1/models").retrieve()
-                    .body(String.class);
-            if (body == null || body.isBlank()) {
-                return;
-            }
-            com.fasterxml.jackson.databind.JsonNode root =
-                    new com.fasterxml.jackson.databind.ObjectMapper().readTree(body);
-            com.fasterxml.jackson.databind.JsonNode data = root.get("data");
-            if (data == null || !data.isArray() || data.isEmpty()) {
-                return;
-            }
-            java.util.List<String> names = new java.util.ArrayList<>();
-            Integer ctx = null;
-            for (com.fasterxml.jackson.databind.JsonNode item : data) {
-                com.fasterxml.jackson.databind.JsonNode id = item.get("id");
-                if (id != null && !id.asText().isBlank()) {
-                    names.add(id.asText().trim());
-                }
-                if (ctx == null) {
-                    com.fasterxml.jackson.databind.JsonNode cl = item.get("context_length");
-                    if (cl == null) {
-                        cl = item.get("max_model_len");
-                    }
-                    if (cl != null && cl.isNumber()) {
-                        ctx = cl.asInt();
-                    }
-                }
-            }
-            if (names.isEmpty()) {
-                return;
-            }
-            pool.setModelsJson(ModelNameList.toJson(names));
-            if (ctx != null && ctx > 0) {
-                pool.setContextLength(ctx);
-            }
-            log.info("[backend] 模型自动发现: backendId={}, models={}, contextLength={}",
-                    pool.getBackendId(), names, ctx);
+            applyDiscovery(pool, r.names(), r.contextLength());
         } catch (Exception e) {
             log.debug("[backend] 模型自动发现失败（忽略）: backendId={} err={}",
                     pool.getBackendId(), e.getMessage());
         }
+    }
+
+    /**
+     * 管理端「获取模型」：GET {@code baseUrl + /v1/models}（带上游 Key 鉴权），解析
+     * OpenAI 兼容的 {@code {"data":[{"id":...,"context_length":...}]}}，回填
+     * {@code models_json} / {@code context_length}。
+     * <p>
+     * 与 {@link #discoverModels(BackendPool)}（健康检查顺带、吞异常）不同，本方法把结果
+     * 如实返回给调用方，让管理后台能看到成功/失败与具体原因（401 鉴权失败、上游无该端点等）。
+     *
+     * @param pool 目标后端
+     * @return 发现结果；成功 {@code ok=true} 带模型清单与上下文长度，失败 {@code ok=false} 带原因
+     */
+    public DiscoveryResult discoverForAdmin(BackendPool pool) {
+        try {
+            DiscoveryResult r = fetchModels(pool);
+            if (r.ok()) {
+                applyDiscovery(pool, r.names(), r.contextLength());
+            }
+            return r;
+        } catch (Exception e) {
+            return DiscoveryResult.failure("模型发现异常：" + e.getClass().getSimpleName()
+                    + ": " + e.getMessage());
+        }
+    }
+
+    /** 拉取上游 /v1/models 并解析（不回填、不吞错）：带 Key 鉴权，区分成功/失败。 */
+    private DiscoveryResult fetchModels(BackendPool pool) {
+        String base = normalizeBaseUrl(pool.getBaseUrl());
+        if (base == null || base.isBlank()) {
+            return DiscoveryResult.failure("base_url 为空");
+        }
+        RestClient client = RestClient.builder()
+                .baseUrl(base)
+                .requestFactory(requestFactory())
+                .build();
+        org.springframework.http.ResponseEntity<String> resp;
+        try {
+            resp = client.get().uri("/v1/models")
+                    .headers(h -> {
+                        if (pool.hasApiKey()) {
+                            h.set(pool.resolvedAuthHeader(), "Bearer " + pool.getApiKey());
+                        }
+                    })
+                    .retrieve()
+                    .toEntity(String.class);
+        } catch (org.springframework.web.client.HttpStatusCodeException e) {
+            int code = e.getStatusCode() != null ? e.getStatusCode().value() : 0;
+            return DiscoveryResult.failure(code, "上游返回 " + code
+                    + "（Key 可能不正确或无访问权限）");
+        } catch (org.springframework.web.client.RestClientException e) {
+            return DiscoveryResult.failure("上游请求异常：" + e.getClass().getSimpleName()
+                    + ": " + e.getMessage());
+        }
+        int httpStatus = resp.getStatusCode().value();
+        if (httpStatus >= 400) {
+            return DiscoveryResult.failure(httpStatus,
+                    "上游返回 " + httpStatus + "（Key 可能不正确或无访问权限）");
+        }
+        String body = resp.getBody();
+        if (body == null || body.isBlank()) {
+            return DiscoveryResult.failure("上游返回空响应");
+        }
+        com.fasterxml.jackson.databind.JsonNode root;
+        try {
+            root = new com.fasterxml.jackson.databind.ObjectMapper().readTree(body);
+        } catch (Exception e) {
+            return DiscoveryResult.failure("上游响应不是合法 JSON：" + e.getMessage());
+        }
+        com.fasterxml.jackson.databind.JsonNode data = root.get("data");
+        if (data == null || !data.isArray() || data.isEmpty()) {
+            return DiscoveryResult.failure("上游未返回模型清单（data 为空）");
+        }
+        java.util.List<String> names = new java.util.ArrayList<>();
+        Integer ctx = null;
+        for (com.fasterxml.jackson.databind.JsonNode item : data) {
+            com.fasterxml.jackson.databind.JsonNode id = item.get("id");
+            if (id != null && !id.asText().isBlank()) {
+                names.add(id.asText().trim());
+            }
+            if (ctx == null) {
+                com.fasterxml.jackson.databind.JsonNode cl = item.get("context_length");
+                if (cl == null) {
+                    cl = item.get("max_model_len");
+                }
+                if (cl != null && cl.isNumber()) {
+                    ctx = cl.asInt();
+                }
+            }
+        }
+        if (names.isEmpty()) {
+            return DiscoveryResult.failure("上游模型清单无有效 id");
+        }
+        return DiscoveryResult.success(names, ctx);
+    }
+
+    /** 把发现结果回填到实体（models_json / context_length）。 */
+    private void applyDiscovery(BackendPool pool, List<String> names, Integer ctx) {
+        if (names == null || names.isEmpty()) {
+            return;
+        }
+        pool.setModelsJson(ModelNameList.toJson(names));
+        if (ctx != null && ctx > 0) {
+            pool.setContextLength(ctx);
+        }
+        pool.save();
+        log.info("[backend] 模型自动发现: backendId={}, models={}, contextLength={}",
+                pool.getBackendId(), names, ctx);
     }
 
     /**
@@ -460,5 +530,29 @@ public class BackendPoolService {
      * @param status  HTTP 状态码，0 表示未拿到响应
      */
     public record HealthResult(boolean healthy, String detail, int status) {
+    }
+
+    /**
+     * 模型发现结果（管理端「获取模型」用）。
+     *
+     * @param ok          是否发现成功
+     * @param names       模型名清单（成功时非空）
+     * @param contextLength 上下文长度（可空；取首个带数值模型）
+     * @param detail      失败原因（失败时非空）
+     * @param httpStatus  上游 HTTP 状态码（拿不到响应为 0）
+     */
+    public record DiscoveryResult(boolean ok, List<String> names, Integer contextLength,
+                                  String detail, int httpStatus) {
+        public static DiscoveryResult success(List<String> names, Integer contextLength) {
+            return new DiscoveryResult(true, names, contextLength, null, 200);
+        }
+
+        public static DiscoveryResult failure(String detail) {
+            return new DiscoveryResult(false, List.of(), null, detail, 0);
+        }
+
+        public static DiscoveryResult failure(int httpStatus, String detail) {
+            return new DiscoveryResult(false, List.of(), null, detail, httpStatus);
+        }
     }
 }

@@ -133,6 +133,10 @@ public class RouteConfig {
                 protectedAdmin.post("/backends/toggle", adminController::toggleBackend);
                 protectedAdmin.post("/backends/delete", adminController::deleteBackend);
                 protectedAdmin.post("/backends/health-check", adminController::healthCheckBackend);
+                // 模型自动发现：页面 action 用路径参数式（/admin/backends/discover-models/<id>，
+                // 见 backends.blade.java），测试与表单也兼容基址式（/admin/backends/discover-models + 表单 id）。
+                protectedAdmin.post("/backends/discover-models", adminController::discoverBackendModels);
+                protectedAdmin.post("/backends/discover-models/{id}", adminController::discoverBackendModels);
 
                 // 模型管理（定价 / 计费 / 用量）
                 protectedAdmin.get("/models", adminController::models);
