@@ -36,24 +36,4 @@
         <li>把 DSH 的 Provider baseURL 指向本中间件的 <span class="mono">/v1</span>，API Key 填第 1 步得到的值，并确保请求头带 <span class="mono">x-session-id</span>。</li>
     </ol>
 </div>
-
-<div class="md-card">
-    <div class="md-card-header">
-        <h2 class="md-card-title">部署模式说明</h2>
-    </div>
-    <p class="muted" style="margin: 0 0 12px;">队列驱动由 <span class="mono">application.yml</span> 的 <span class="mono">jaravel.queue.driver</span> 决定，四种组合共用同一套业务代码：</p>
-    <div class="md-table-wrap" style="box-shadow: none; margin-bottom: 0;">
-        <table class="md-table">
-            <thead>
-            <tr><th>部署模式</th><th>队列驱动</th><th>协调状态</th><th>必需模块</th></tr>
-            </thead>
-            <tbody>
-            <tr><td>单机 · 无 Redis</td><td><span class="mono">sync</span></td><td>JVM 内存</td><td><span class="mono">starter</span></td></tr>
-            <tr><td>单机 · 有 Redis</td><td><span class="mono">redis</span></td><td>Redis</td><td><span class="mono">starter + redis</span></td></tr>
-            <tr><td>多机 · 无 Redis</td><td><span class="mono">database</span></td><td>共享库 jobs 表</td><td><span class="mono">starter + queue-database</span></td></tr>
-            <tr><td>多机 · 有 Redis</td><td><span class="mono">redis</span></td><td>Redis（原子 + 分布式锁）</td><td><span class="mono">starter + redis</span></td></tr>
-            </tbody>
-        </table>
-    </div>
-</div>
 @endsection

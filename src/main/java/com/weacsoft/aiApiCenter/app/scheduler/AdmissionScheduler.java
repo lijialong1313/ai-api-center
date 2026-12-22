@@ -50,6 +50,12 @@ public class AdmissionScheduler {
     /** 终态拒绝原因（Key 已停用）：调用方据此区分 403 与 429/503，不引导客户端重试 */
     public static final String REASON_KEY_DISABLED = "该 API Key 已停用";
 
+    /**
+     * 终态拒绝原因（模型无后端承载）：调用方据此映射 404，不引导客户端重试。
+     * 后接模型名，便于日志定位是哪个模型没有可用后端。
+     */
+    public static final String REASON_MODEL_UNAVAILABLE = "没有后端承载模型：";
+
     private final AdmissionState state;
     private final SchedulerConfigCache configCache;
     private final BackendPoolService backendPoolService;
@@ -141,6 +147,22 @@ public class AdmissionScheduler {
      * @return 决策结果
      */
     public Decision decide(String requestId, String sessionId, String keyHash, int keyLevel, int estTokens) {
+        return decide(requestId, sessionId, keyHash, keyLevel, estTokens, null);
+    }
+
+    /**
+     * 准入决策（带 Key 等级、请求估算规模与目标模型）。
+     * <p>
+     * {@code model} 非空时按模型路由：只在「能处理该模型」的后端里选
+     * （{@link BackendPool#supportsModel}，据 {@code models_json} 清单 / {@code default_model}）。
+     * 无后端支持该模型 → 拒绝并提示模型不可用（调用方映射 400/404，不引导重试）。
+     * {@code model} 为空时退化为不限模型（原有行为）。
+     *
+     * @param model 请求体 model 字段（可空=不限模型）
+     * @return 决策结果
+     */
+    public Decision decide(String requestId, String sessionId, String keyHash,
+                           int keyLevel, int estTokens, String model) {
         if (sessionId == null || sessionId.isBlank()) {
             return Decision.reject(0, "缺少 x-session-id");
         }
@@ -161,22 +183,31 @@ public class AdmissionScheduler {
                 return Decision.reject(0, REASON_KEY_DISABLED);
             }
 
+            // 0.5) 模型路由：指定了模型就必须有后端能处理它，否则终态拒绝（不重试）。
+            if (model != null && !model.isBlank()) {
+                boolean anySupport = backendPoolService.schedulable().stream()
+                        .anyMatch(b -> b.supportsModel(model));
+                if (!anySupport) {
+                    return Decision.reject(0, REASON_MODEL_UNAVAILABLE + model);
+                }
+            }
+
             // 该 Key 的会话并发上限（未配置视为 1，即严格串行）
             int sessionLimit = configCache.concurrency().getOrDefault(keyHash, 1);
 
             // 1) 会话在途数已达上限 → 必须等（同会话最多 sessionLimit 个并行，不与其他会话交错）
             if (state.isSessionAtLimit(sessionId, sessionLimit)) {
-                return Decision.reject(retryAfterSecondsFor(sessionId, estTokens), "同一会话已有在途请求");
+                return Decision.reject(retryAfterSecondsFor(sessionId, estTokens, model), "同一会话已有在途请求");
             }
 
-            // 2) 后端槽位（与匿名路径共用 pickBackendSlot）
-            SlotPick pick = pickBackendSlot(keyLevel);
+            // 2) 后端槽位（与匿名路径共用 pickBackendSlot，带模型过滤）
+            SlotPick pick = pickBackendSlot(keyLevel, model);
             if (pick.full()) {
                 if (pick.levelBlocked() > 0) {
-                    return Decision.reject(retryAfterSecondsFor(null, estTokens),
+                    return Decision.reject(retryAfterSecondsFor(null, estTokens, model),
                             "该 Key 等级不足以使用当前空闲后端");
                 }
-                return Decision.reject(retryAfterSecondsFor(null, estTokens), "所有 GPU 后端已满");
+                return Decision.reject(retryAfterSecondsFor(null, estTokens, model), "所有 GPU 后端已满");
             }
 
             // 3) 加权公平：配额制。权重视为服务额度，比较窗口内已服务次数与应得份额
@@ -190,7 +221,7 @@ public class AdmissionScheduler {
             if (chosen == null) {
                 // 极端竞态：检查后、选择前全部槽位被占。回滚公平记账后重试。
                 fairness.rollback(keyHash);
-                return Decision.reject(retryAfterSecondsFor(null, estTokens), "槽位竞争失败，稍后重试");
+                return Decision.reject(retryAfterSecondsFor(null, estTokens, model), "槽位竞争失败，稍后重试");
             }
 
             // 5) 准入确认：同时占会话名额与槽位（估算规模随请求登记，供实测自校正）
@@ -198,7 +229,7 @@ public class AdmissionScheduler {
                 // 并发下刚检查完就被其他线程抢占。必须回滚上一步 fairness.allow() 的记账，
                 // 否则该 Key 消耗了额度却没有获得服务，长期比例低于其权重。
                 fairness.rollback(keyHash);
-                return Decision.reject(retryAfterSecondsFor(sessionId, estTokens), "槽位竞争失败，稍后重试");
+                return Decision.reject(retryAfterSecondsFor(sessionId, estTokens, model), "槽位竞争失败，稍后重试");
             }
 
             // 6) 登记本次请求的预测服务时长（释放时与实测对照，驱动延迟模型自校正）
@@ -238,6 +269,18 @@ public class AdmissionScheduler {
      * @param estTokens 本次请求的估算 token 规模（0 表示未知）
      */
     public Decision decideAnonymous(String requestId, String keyHash, int keyLevel, int estTokens) {
+        return decideAnonymous(requestId, keyHash, keyLevel, estTokens, null);
+    }
+
+    /**
+     * 匿名请求准入（带估算规模与目标模型）。语义与 {@link #decideAnonymous} 一致；
+     * 匿名路径为终态拒绝，估算规模仅登记供实测自校正使用。
+     *
+     * @param estTokens 本次请求的估算 token 规模（0 表示未知）
+     * @param model     请求体 model 字段（可空=不限模型；指定时无支持后端即终态拒绝）
+     */
+    public Decision decideAnonymous(String requestId, String keyHash, int keyLevel,
+                                    int estTokens, String model) {
         if (keyHash == null || keyHash.isBlank()) {
             return Decision.reject(0, "缺少 API Key");
         }
@@ -251,7 +294,16 @@ public class AdmissionScheduler {
                 return Decision.reject(0, REASON_KEY_DISABLED);
             }
 
-            SlotPick pick = pickBackendSlot(keyLevel);
+            // 模型路由：指定模型必须有后端能处理，否则终态拒绝（匿名路径不重试）
+            if (model != null && !model.isBlank()) {
+                boolean anySupport = backendPoolService.schedulable().stream()
+                        .anyMatch(b -> b.supportsModel(model));
+                if (!anySupport) {
+                    return Decision.reject(0, REASON_MODEL_UNAVAILABLE + model);
+                }
+            }
+
+            SlotPick pick = pickBackendSlot(keyLevel, model);
             if (pick.full()) {
                 if (pick.levelBlocked() > 0) {
                     return Decision.reject(0, "该 Key 等级不足以使用当前空闲后端");
@@ -281,14 +333,22 @@ public class AdmissionScheduler {
 
     /**
      * 筛选「有空槽且等级允许」的后端集合（带锁内部使用）。
+     * <p>
+     * {@code model} 非空时叠加模型过滤：只保留 {@link BackendPool#supportsModel} 命中的后端。
+     * 模型过滤在等级门槛<b>之前</b>判定——不支持该模型的后端不计入「等级不足」计数，
+     * 避免把「没有后端能跑这个模型」误报成「等级不够」。
      *
+     * @param model 目标模型（可空=不限）
      * @return 可用后端列表（可能为空）与「因等级门槛被挡」的数量
      */
-    private SlotPick pickBackendSlot(int keyLevel) {
+    private SlotPick pickBackendSlot(int keyLevel, String model) {
         List<BackendPool> available = new ArrayList<>();
         int levelBlocked = 0;
         for (BackendPool backend : backendPoolService.schedulable()) {
             if (!state.hasFreeSlot(backend.getBackendId())) {
+                continue;
+            }
+            if (model != null && !model.isBlank() && !backend.supportsModel(model)) {
                 continue;
             }
             if (!backend.allowsLevel(keyLevel)) {
@@ -388,7 +448,16 @@ public class AdmissionScheduler {
      * @return 建议重试秒数
      */
     private int retryAfterSecondsFor(String sessionId, int estTokens) {
-        long waitMillis = estimateQueueWaitMillis(sessionId, estTokens);
+        return retryAfterSecondsFor(sessionId, estTokens, null);
+    }
+
+    /**
+     * 排队时长估算（带模型过滤）：指定模型时只在「能跑该模型」的后端里估等待。
+     *
+     * @param model 目标模型（可空=不限）
+     */
+    private int retryAfterSecondsFor(String sessionId, int estTokens, String model) {
+        long waitMillis = estimateQueueWaitMillis(sessionId, estTokens, model);
         if (waitMillis <= 0) {
             // 无模型或无估算规模：退回旧启发式（按在途总数）
             int inflight = state.totalInflight();
@@ -405,6 +474,19 @@ public class AdmissionScheduler {
      * @return 等待毫秒数；无时长模型或无候选返回 0（调用方退回启发式）
      */
     private long estimateQueueWaitMillis(String sessionId, int estTokens) {
+        return estimateQueueWaitMillis(sessionId, estTokens, null);
+    }
+
+    /**
+     * 候选后端集合内估算排队等待毫秒数：取各候选后端的最小值。
+     * <p>
+     * {@code model} 非空时候选集只含能跑该模型的后端（与 {@link #pickBackendSlot} 同口径），
+     * 避免把「跑不动该模型的后端」的等待算进本模型的排队估算。
+     *
+     * @param model 目标模型（可空=不限）
+     * @return 等待毫秒数；无时长模型或无候选返回 0（调用方退回启发式）
+     */
+    private long estimateQueueWaitMillis(String sessionId, int estTokens, String model) {
         if (latencyModel == null || estTokens <= 0) {
             return 0L;
         }
@@ -422,8 +504,10 @@ public class AdmissionScheduler {
                 return 0L;
             }
         } else {
-            // 后端已满 / 等级不足 / 槽位竞争：所有可调度的后端都是候选
-            candidates = backendPoolService.schedulable();
+            // 后端已满 / 等级不足 / 槽位竞争：能跑该模型的可调度后端都是候选
+            candidates = backendPoolService.schedulable().stream()
+                    .filter(b -> model == null || model.isBlank() || b.supportsModel(model))
+                    .toList();
             if (candidates.isEmpty()) {
                 return 0L;
             }

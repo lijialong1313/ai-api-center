@@ -70,6 +70,25 @@ public class RequestLogService {
                        String outcome, Integer httpStatus, String backendId,
                        Long waitMillis, Long execMillis, Boolean abandoned,
                        Integer promptTokens, Integer completionTokens) {
+        record(apiKeyId, ownerId, keyHash, sessionId, outcome, httpStatus, backendId,
+                waitMillis, execMillis, abandoned, promptTokens, completionTokens, null, null);
+    }
+
+    /**
+     * 落一行请求日志（带 token 用量 + 模型 + 费用）。写失败静默。
+     * <p>
+     * 在 {@link #record(Long, Long, String, String, String, Integer, String, Long, Long, Boolean, Integer, Integer)}
+     * 基础上追加 {@code model}（请求命中的模型名）与 {@code cost}（按模型定价计算的费用）。
+     * 二者均可空：模型未指定 / 未定价时分别落 null，统计中按「未定价」单列。
+     *
+     * @param model 请求体 model 字段（可空）
+     * @param cost  该请求费用（可空；未定价=0 计费的调用方传 0，无法计价的传 null）
+     */
+    public void record(Long apiKeyId, Long ownerId, String keyHash, String sessionId,
+                       String outcome, Integer httpStatus, String backendId,
+                       Long waitMillis, Long execMillis, Boolean abandoned,
+                       Integer promptTokens, Integer completionTokens,
+                       String model, Double cost) {
         try {
             RequestLog entry = new RequestLog();
             entry.setApiKeyId(apiKeyId);
@@ -84,6 +103,8 @@ public class RequestLogService {
             entry.setAbandoned(abandoned);
             entry.setPromptTokens(promptTokens == null ? 0 : promptTokens);
             entry.setCompletionTokens(completionTokens == null ? 0 : completionTokens);
+            entry.setModel(model);
+            entry.setCost(cost);
             entry.save();
         } catch (Exception e) {
             log.warn("[request-log] 落库失败（已静默，不影响请求）: outcome={} err={}", outcome, e.getMessage());

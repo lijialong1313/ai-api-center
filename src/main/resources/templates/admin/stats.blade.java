@@ -63,19 +63,19 @@
 
 <div class="md-card">
     <div class="md-card-header">
-        <h2 class="md-card-title">Token 消耗（功能一）</h2>
+        <h2 class="md-card-title">Token 消耗</h2>
     </div>
     <div class="md-stats" style="margin-bottom: 0;">
         <div class="md-stat-card">
-            <div class="n">{{ $stats->totalTokens() }}</div>
-            <div class="l">总 token 消耗（{{ $windowDays }} 天）</div>
+            <div class="n">{{ sprintf('%.2f', $stats->totalTokens() / 1000000.0) }} M</div>
+            <div class="l">总 token 消耗（{{ $windowDays }} 天，1M = 100 万 token）</div>
         </div>
         <div class="md-stat-card">
-            <div class="n">{{ $stats->promptTokenSum() }}</div>
+            <div class="n">{{ sprintf('%.2f', $stats->promptTokenSum() / 1000000.0) }} M</div>
             <div class="l">输入 token（prompt）</div>
         </div>
         <div class="md-stat-card">
-            <div class="n">{{ $stats->completionTokenSum() }}</div>
+            <div class="n">{{ sprintf('%.2f', $stats->completionTokenSum() / 1000000.0) }} M</div>
             <div class="l">输出 token（completion）</div>
         </div>
     </div>

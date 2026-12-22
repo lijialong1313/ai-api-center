@@ -134,6 +134,13 @@ public class RouteConfig {
                 protectedAdmin.post("/backends/delete", adminController::deleteBackend);
                 protectedAdmin.post("/backends/health-check", adminController::healthCheckBackend);
 
+                // 模型管理（定价 / 计费 / 用量）
+                protectedAdmin.get("/models", adminController::models);
+                protectedAdmin.post("/models", adminController::createModel);
+                protectedAdmin.post("/models/update", adminController::updateModel);
+                protectedAdmin.post("/models/toggle", adminController::toggleModel);
+                protectedAdmin.post("/models/delete", adminController::deleteModel);
+
                 // 访问申请审批（需求 2/5）
                 protectedAdmin.get("/requests", adminController::requests);
                 protectedAdmin.post("/requests/approve", adminController::approveRequest);

@@ -331,6 +331,10 @@
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13H4c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h16c.55 0 1-.45 1-1v-6c0-.55-.45-1-1-1zm-2 5H6v-2h12v2zM18 11H6c-.55 0-1-.45-1-1V4c0-.55.45-1 1-1h12c.55 0 1 .45 1 1v6c0 .55-.45 1-1 1zm-2-5H8v2h8V6z"/></svg>
                 <span>GPU 后端</span>
             </a>
+            <a class="md-nav-item @if(isset($active) && $active == 'models')md-nav-item--active@endif" href="/admin/models">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3H3c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H3V5h18v14zM5 15h14v3H5zm0-4h14v3H5zm0-4h14v3H5z"/></svg>
+                <span>模型管理</span>
+            </a>
             <a class="md-nav-item @if(isset($active) && $active == 'users')md-nav-item--active@endif" href="/admin/users">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
                 <span>管理员账号</span>
@@ -457,6 +461,18 @@
         var b = document.body;
         var open = (force === undefined) ? !b.classList.contains('md-drawer-open') : !!force;
         b.classList.toggle('md-drawer-open', open);
+    };
+
+    // 密码框明文/密文切换（上游 API Key 等字段用；不预填掩码，避免掩码被原样提交覆盖真值）
+    window.mdToggleSecret = function (id, btn) {
+        var el = document.getElementById(id);
+        if (!el) { return; }
+        var toText = el.type === 'password';
+        el.type = toText ? 'text' : 'password';
+        var on = btn.querySelector('.md-eye-on');
+        var off = btn.querySelector('.md-eye-off');
+        if (on) { on.style.display = toText ? 'none' : ''; }
+        if (off) { off.style.display = toText ? '' : 'none'; }
     };
 
     document.addEventListener('click', function (e) {

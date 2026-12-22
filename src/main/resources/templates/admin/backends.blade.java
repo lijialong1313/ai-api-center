@@ -217,9 +217,19 @@
                     </div>
                     <div class="md-field">
                         <label>上游 API Key</label>
-                        <input class="md-input" type="password" name="apiKey"
-                               placeholder="@if($backend->hasApiKey()){{ $backend->maskedApiKey() }}@else未设置@endif">
-                        <div class="md-hint">留空提交=清空上游 Key（转发将透传客户端 Key）；想保持不变请直接删除该输入框内容以外的操作——实际是「不提交=不改，空串提交=清空」，本表单始终提交该字段</div>
+                        @if($backend->hasApiKey())
+                        <div class="md-hint" style="margin:0 0 4px">当前已设置：<span class="mono">{{ $backend->maskedApiKey() }}</span></div>
+                        @endif
+                        <div style="display:flex;align-items:center;gap:6px">
+                            <input class="md-input" type="password" name="apiKey" id="backendApiKey-{{ $backend->getId() }}"
+                                   placeholder="@if($backend->hasApiKey())留空保持不变，输入新值覆盖@else未设置，可填入@endif" autocomplete="new-password" style="flex:1">
+                            <button type="button" class="md-icon-btn md-icon-btn--sm" title="显示 / 隐藏" aria-label="显示或隐藏上游 API Key"
+                                    onclick="mdToggleSecret('backendApiKey-{{ $backend->getId() }}', this)">
+                                <svg class="md-eye-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg>
+                                <svg class="md-eye-off" viewBox="0 0 24 24" aria-hidden="true" style="display:none"><path d="M12 7c2.76 0 5 2.24 5 5 0 .65-.13 1.26-.36 1.83l2.92 2.92c1.51-1.26 2.7-2.89 3.43-4.75-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-3.98.7l2.16 2.16C10.74 7.13 11.35 7 12 7zM2 4.27l2.28 2.28.46.46C3.08 8.3 1.78 10.02 1 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84l.42.42L19.73 22 21 20.73 3.27 3 2 4.27zM7.53 9.8l1.55 1.55c-.05.21-.08.43-.08.65 0 1.66 1.34 3 3 3 .22 0 .44-.03.65-.08l1.55 1.55c-.67.33-1.41.53-2.2.53-2.76 0-5-2.24-5-5 0-.79.2-1.53.53-2.2zm4.31-.78l3.15 3.15.02-.16c0-1.66-1.34-3-3-3l-.17.01z"/></svg>
+                            </button>
+                        </div>
+                        <div class="md-hint">不修改请留空（留空提交=保持不变）；输入新值即覆盖；清空上游 Key 请删除该字段内容后提交（转发将透传客户端 Key）</div>
                     </div>
                     <div class="md-field">
                         <label>主模型名</label>

@@ -115,14 +115,26 @@ public class AccessRequestService {
         return AccessRequest.byUser(userId);
     }
 
-    /** 可选模型列表：从后端池收集 default_model + 现有 Key 的允许模型（v1 先聚合 default_model） */
+    /**
+     * 可选模型列表：模型注册表（enabled=true）优先，后端池 default_model 补充。
+     * <p>
+     * 注册表为空时回退到后端池聚合（向后兼容：管理员还没建模型注册表也能用）。
+     */
     public List<String> availableModels() {
-        List<com.weacsoft.aiApiCenter.app.model.BackendPool> pools =
-                com.weacsoft.aiApiCenter.app.model.BackendPool.schedulable();
-        return pools.stream()
-                .map(com.weacsoft.aiApiCenter.app.model.BackendPool::getDefaultModel)
-                .filter(m -> m != null && !m.isBlank())
-                .distinct()
-                .toList();
+        java.util.LinkedHashSet<String> result = new java.util.LinkedHashSet<>();
+        // 优先：模型注册表中 enabled 的模型
+        for (com.weacsoft.aiApiCenter.app.model.AiModel m : com.weacsoft.aiApiCenter.app.model.AiModel.enabled()) {
+            if (m.getModelName() != null && !m.getModelName().isBlank()) {
+                result.add(m.getModelName());
+            }
+        }
+        // 补充：后端池的 default_model（注册表为空时这是唯一来源）
+        for (com.weacsoft.aiApiCenter.app.model.BackendPool pool : com.weacsoft.aiApiCenter.app.model.BackendPool.schedulable()) {
+            String dm = pool.getDefaultModel();
+            if (dm != null && !dm.isBlank()) {
+                result.add(dm);
+            }
+        }
+        return List.copyOf(result);
     }
 }

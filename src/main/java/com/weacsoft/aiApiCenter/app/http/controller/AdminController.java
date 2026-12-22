@@ -1,6 +1,7 @@
 package com.weacsoft.aiApiCenter.app.http.controller;
 
 import com.weacsoft.aiApiCenter.app.model.AdminUser;
+import com.weacsoft.aiApiCenter.app.model.AiModel;
 import com.weacsoft.aiApiCenter.app.model.ApiKey;
 import com.weacsoft.aiApiCenter.app.model.BackendPool;
 import com.weacsoft.aiApiCenter.app.service.ApiKeyService;
@@ -8,6 +9,7 @@ import com.weacsoft.aiApiCenter.app.service.BackendPoolService;
 import com.weacsoft.aiApiCenter.app.service.AdminUserService;
 import com.weacsoft.aiApiCenter.app.service.AccessRequestService;
 import com.weacsoft.aiApiCenter.app.service.UserAdminService;
+import com.weacsoft.aiApiCenter.app.service.ModelService;
 import com.weacsoft.aiApiCenter.app.service.StatsService;
 import com.weacsoft.aiApiCenter.app.service.SettingService;
 import com.weacsoft.aiApiCenter.app.service.HealthCheckScheduler;
@@ -41,6 +43,7 @@ public class AdminController {
     private final AdminUserService adminUserService;
     private final AccessRequestService accessRequestService;
     private final UserAdminService userAdminService;
+    private final ModelService modelService;
     private final StatsService statsService;
     private final SettingService settingService;
     private final HealthCheckScheduler healthCheckScheduler;
@@ -52,6 +55,7 @@ public class AdminController {
                            AdminUserService adminUserService,
                            AccessRequestService accessRequestService,
                            UserAdminService userAdminService,
+                           ModelService modelService,
                            StatsService statsService,
                            SettingService settingService,
                            HealthCheckScheduler healthCheckScheduler) {
@@ -62,6 +66,7 @@ public class AdminController {
         this.adminUserService = adminUserService;
         this.accessRequestService = accessRequestService;
         this.userAdminService = userAdminService;
+        this.modelService = modelService;
         this.statsService = statsService;
         this.settingService = settingService;
         this.healthCheckScheduler = healthCheckScheduler;
@@ -373,6 +378,99 @@ public class AdminController {
         return ResponseBuilder.redirect("/admin/backends?message=" + urlEncode(message));
     }
 
+    // ==================== 模型管理（定价 / 计费 / 用量） ====================
+
+    /** 模型列表页：注册表 + 每模型 7 天用量/费用聚合。 */
+    public Response models(Request request) {
+        List<com.weacsoft.aiApiCenter.app.model.AiModel> models = modelService.list();
+        java.util.Map<String, StatsService.ModelUsage> usage = statsService.byModel();
+        return ResponseBuilder.view("admin.models", ResponseBuilder.map(
+                "title", "模型管理",
+                "user", currentAdmin.ofOrAnonymous(request),
+                "models", models,
+                "modelTotal", models.size(),
+                "usage", usage,
+                "totalCost", statsService.totalCost(),
+                "message", request.query("message"),
+                "active", "models"
+        ));
+    }
+
+    /** 新建模型（模型名唯一；价格可空=未定价）。 */
+    public Response createModel(Request request) {
+        String modelName = request.input("modelName");
+        if (modelName == null || modelName.isBlank()) {
+            return ResponseBuilder.error(400, "模型名必填");
+        }
+        Double promptPrice = parseDoubleOrNull(request.input("promptPricePerM"));
+        Double completionPrice = parseDoubleOrNull(request.input("completionPricePerM"));
+        if (request.input("promptPricePerM") != null && promptPrice == null) {
+            return ResponseBuilder.error(400, "promptPricePerM 必须是数字");
+        }
+        if (request.input("completionPricePerM") != null && completionPrice == null) {
+            return ResponseBuilder.error(400, "completionPricePerM 必须是数字");
+        }
+        try {
+            modelService.create(modelName, request.input("displayName"),
+                    promptPrice, completionPrice, request.input("currency"),
+                    parseBool(request.input("enabled")));
+        } catch (IllegalArgumentException e) {
+            return ResponseBuilder.error(400, e.getMessage());
+        }
+        return ResponseBuilder.redirect("/admin/models?message=" + urlEncode("模型已创建"));
+    }
+
+    /** 编辑模型（展示名 / 单价 / 币种 / 上下文长度 / 启停）。 */
+    public Response updateModel(Request request) {
+        Long id = parseLong(request.input("id"));
+        if (id == null) {
+            return ResponseBuilder.error(400, "缺少 id");
+        }
+        Double promptPrice = parseDoubleOrNull(request.input("promptPricePerM"));
+        Double completionPrice = parseDoubleOrNull(request.input("completionPricePerM"));
+        if (request.input("promptPricePerM") != null && promptPrice == null) {
+            return ResponseBuilder.error(400, "promptPricePerM 必须是数字");
+        }
+        if (request.input("completionPricePerM") != null && completionPrice == null) {
+            return ResponseBuilder.error(400, "completionPricePerM 必须是数字");
+        }
+        Integer ctxLen = parseIntOrNull(request.input("contextLength"));
+        if (request.input("contextLength") != null && ctxLen == null) {
+            return ResponseBuilder.error(400, "contextLength 必须是整数");
+        }
+        com.weacsoft.aiApiCenter.app.model.AiModel updated = modelService.update(id, request.input("displayName"),
+                promptPrice, completionPrice, request.input("currency"),
+                ctxLen, parseBool(request.input("enabled")));
+        if (updated == null) {
+            return ResponseBuilder.error(404, "模型不存在");
+        }
+        return ResponseBuilder.redirect("/admin/models?message=" + urlEncode("模型已更新"));
+    }
+
+    /** 启用 / 禁用模型。 */
+    public Response toggleModel(Request request) {
+        Long id = parseLong(request.input("id"));
+        if (id == null) {
+            return ResponseBuilder.error(400, "缺少 id");
+        }
+        com.weacsoft.aiApiCenter.app.model.AiModel m = modelService.get(id);
+        if (m == null) {
+            return ResponseBuilder.error(404, "模型不存在");
+        }
+        modelService.setEnabled(id, !m.isEnabled());
+        return ResponseBuilder.redirect("/admin/models?message=" + urlEncode("状态已切换"));
+    }
+
+    /** 删除模型（物理删除）。 */
+    public Response deleteModel(Request request) {
+        Long id = parseLong(request.input("id"));
+        if (id == null) {
+            return ResponseBuilder.error(400, "缺少 id");
+        }
+        boolean ok = modelService.delete(id);
+        String msg = ok ? "模型已删除" : "模型不存在或删除失败";
+        return ResponseBuilder.redirect("/admin/models?message=" + urlEncode(msg));
+    }
     // ==================== 管理员管理 ====================
 
     /**
@@ -682,6 +780,17 @@ public class AdminController {
         }
         String v = value.trim().toLowerCase();
         return "1".equals(v) || "true".equals(v) || "on".equals(v) || "yes".equals(v);
+    }
+
+    private static Double parseDoubleOrNull(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return Double.parseDouble(value.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     private static String urlEncode(String value) {

@@ -186,7 +186,7 @@ public class OpenAiGatewayController {
         // 仍按匿名网关语义放行；这里只记录 ILLEGAL 供管理员统计，不改变行为。
         if (anonymous) {
             requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
-                    null, "ILLEGAL_NO_SESSION", null, null, null, null, null);
+                    null, "ILLEGAL_NO_SESSION", null, null, null, null, null, null, null, null, null);
         }
 
         // ---------- 3. 请求规模估算（先于准入：拒绝时的 Retry-After 依赖它） ----------
@@ -209,6 +209,15 @@ public class OpenAiGatewayController {
         }
         int estTokens = RequestEstimator.estimateTokens(body);
 
+        // ---------- 3.2 请求模型解析（Bug8/计费数据源） ----------
+        // 从请求体提取 model 字段：按模型路由（决定走哪些后端/在哪些机器排队）与
+        // 计费（命中 ai_models 定价）都依赖它。解析失败（非法 JSON / 非 chat 端点）
+        // 记 null，退化为「不限模型 / 不计费」，不影响主链路。
+        final String requestModel = extractModel(body);
+        // 计费模型：请求模型命中 ai_models 注册表才计费（未登记模型照常转发、token 记 0 费用）
+        final com.weacsoft.aiApiCenter.app.model.AiModel billingModel =
+                requestModel == null ? null : com.weacsoft.aiApiCenter.app.model.AiModel.findByModelName(requestModel);
+
         // ---------- 3.5 精确响应缓存（功能三）：鉴权之后、准入之前 ----------
         // 命中条件：POST /v1/chat/completions + 非流式 + temperature=0（或缺失）。
         // 命中直接回放缓存响应（X-Cache: HIT），不经过准入队列、不占槽位——
@@ -225,7 +234,7 @@ public class OpenAiGatewayController {
                         apiKey.getId(), apiKey.getRpmLimit(), apiKey.getTpmLimit(), apiKey.getQuotaTokens());
                 if (!cachedLimit.allowed()) {
                     requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
-                            sessionId, "REJECTED", 429, null, null, null, null);
+                            sessionId, "REJECTED", 429, null, null, null, null, null, null);
                     return rateLimited(cachedLimit);
                 }
                 // check 放行时预占了 RPM 名额（token=0），必须回填真实 usage——
@@ -248,15 +257,18 @@ public class OpenAiGatewayController {
         // 等待时间埋点起点：准入决策点（decide 调用前）。放行时与放行瞬间求差即「等待毫秒」（需求 6 口径）。
         // lambda 内引用必须 effectively final：用数组承载，赋值一次后不再改。
         final long[] decisionStartAt = { System.nanoTime() };
-        // 带上 Key 等级：分级调度据此过滤后端；带上估算规模：排队时长估算据此计算
+        // 带上 Key 等级：分级调度据此过滤后端；带上估算规模：排队时长估算据此计算；
+        // 带上请求模型：按模型路由只在能承载该模型的后端里选（Bug8）
         AdmissionScheduler.Decision decision = anonymous
-                ? scheduler.decideAnonymous(requestId, apiKey.getKeyHash(), apiKey.getLevel(), estTokens)
-                : scheduler.decide(requestId, sessionId, apiKey.getKeyHash(), apiKey.getLevel(), estTokens);
+                ? scheduler.decideAnonymous(requestId, apiKey.getKeyHash(), apiKey.getLevel(), estTokens, requestModel)
+                : scheduler.decide(requestId, sessionId, apiKey.getKeyHash(), apiKey.getLevel(), estTokens, requestModel);
         if (!decision.admitted()) {
-            // 准入拒绝埋点（需求 6）：Key 停用/权重 0 → 403 终态；其余 → 排队拒绝 503。
-            int httpStatus = decision.retryAfterSeconds().isEmpty() ? 403 : 503;
+            // 准入拒绝埋点（需求 6）：Key 停用/权重 0 → 403 终态；模型无后端 → 404 终态；
+            // 其余 → 排队拒绝 503。模型不可用是终态（重试也不会变出后端），不引导客户端重试。
+            int httpStatus = terminalRejectionStatus(decision);
             requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
-                    sessionId, "REJECTED", httpStatus, null, null, null, null);
+                    sessionId, "REJECTED", httpStatus, null, null, null, null,
+                    null, null, requestModel, null);
             return anonymous ? rejected(decision) : busy(decision);
         }
 
@@ -268,7 +280,8 @@ public class OpenAiGatewayController {
         if (!limitResult.allowed()) {
             scheduler.release(requestId);
             requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
-                    sessionId, "REJECTED", 429, null, null, null, null);
+                    sessionId, "REJECTED", 429, null, null, null, null,
+                    null, null, requestModel, null);
             return rateLimited(limitResult);
         }
 
@@ -320,7 +333,8 @@ public class OpenAiGatewayController {
                         currentBackend.getBackendId(), e.getMessage());
                 long elapsed = Math.max(0L, (System.nanoTime() - decisionStartAt[0]) / 1_000_000L);
                 requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
-                        sessionId, "FORWARD_ERROR", 502, currentBackend.getBackendId(), elapsed, 0L, null);
+                        sessionId, "FORWARD_ERROR", 502, currentBackend.getBackendId(), elapsed, 0L, null,
+                        null, null, requestModel, null);
                 return ResponseBuilder.error(502, "构造转发请求失败");
             }
 
@@ -383,7 +397,8 @@ public class OpenAiGatewayController {
                     currentBackend.getBackendId(), lastFailureDetail);
             long elapsed = Math.max(0L, (System.nanoTime() - decisionStartAt[0]) / 1_000_000L);
             requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
-                    sessionId, "FORWARD_ERROR", 502, currentBackend.getBackendId(), elapsed, 0L, null);
+                    sessionId, "FORWARD_ERROR", 502, currentBackend.getBackendId(), elapsed, 0L, null,
+                    null, null, requestModel, null);
             return ResponseBuilder.error(502, "转发到后端失败：" + currentBackend.getBackendId());
         }
 
@@ -409,17 +424,21 @@ public class OpenAiGatewayController {
                 long elapsed = Math.max(0L, (System.nanoTime() - attemptStartedAt[0]) / 1_000_000L);
                 scheduler.release(requestId, elapsed);
                 requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
-                        sessionId, "FORWARD_ERROR", 502, currentBackend.getBackendId(), elapsed, 0L, null);
+                        sessionId, "FORWARD_ERROR", 502, currentBackend.getBackendId(), elapsed, 0L, null,
+                        null, null, requestModel, null);
                 return ResponseBuilder.error(502, "读取上游响应失败");
             }
             long elapsedMillis = Math.max(0L, (System.nanoTime() - attemptStartedAt[0]) / 1_000_000L);
             TokenUsageParser.TokenUsage usage = TokenUsageParser.parseNonStreaming(
                     new String(bodyBytes, java.nio.charset.StandardCharsets.UTF_8));
             scheduler.release(requestId, elapsedMillis);
+            // 计费（Bug9 数据源）：命中 ai_models 定价才计费用，未定价模型费用 null
+            Double cost = billingModel == null ? null
+                    : billingModel.computeCost(usage.promptTokens(), usage.completionTokens());
             requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
                     finalSessionId, "ADMITTED", status, currentBackend.getBackendId(),
                     admittedWaitMillis, elapsedMillis, false,
-                    usage.promptTokens(), usage.completionTokens());
+                    usage.promptTokens(), usage.completionTokens(), requestModel, cost);
             // token 用量回填（功能二）：TPM 窗口与日配额累计真实 token 数（功能一解析值）
             rateLimitService.recordUsage(limitResult, apiKey.getId(), usage.total(), apiKey.getQuotaTokens());
             // 响应写入缓存（功能三）：仅满足缓存条件（cacheKey 非 null）且 2xx 时缓存
@@ -606,14 +625,16 @@ public class OpenAiGatewayController {
                 // 但写失败时该值可能失真，仅用于估算排队，不影响正确性。
                 long elapsedMillis = Math.max(0L, (System.nanoTime() - attemptStartedAt[0]) / 1_000_000L);
                 scheduler.release(requestId, elapsedMillis);
-                // 放行埋点（需求 6）：ADMITTED + 等待毫秒 + 执行毫秒 + token 用量。
+                // 放行埋点（需求 6）：ADMITTED + 等待毫秒 + 执行毫秒 + token 用量 + 模型 + 费用。
                 // waitMillis 用准入时定格的 admittedWaitMillis（决策点→放行），
                 // 不在这里重算——否则会把转发执行时间也算进「等待」。
                 // 后端 ID 记最终实际服务的后端（含重试切换）。
+                Double streamCost = billingModel == null ? null
+                        : billingModel.computeCost(usageHolder[0], usageHolder[1]);
                 requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
                         finalSessionId, "ADMITTED", status, servedBackend[0].getBackendId(),
                         admittedWaitMillis, elapsedMillis, false,
-                        usageHolder[0], usageHolder[1]);
+                        usageHolder[0], usageHolder[1], requestModel, streamCost);
                 // token 用量回填（功能二 × 功能一）：TPM 窗口与日配额累计真实 token 数
                 rateLimitService.recordUsage(limitResult, apiKey.getId(),
                         usageHolder[0] + usageHolder[1], apiKey.getQuotaTokens());
@@ -629,6 +650,50 @@ public class OpenAiGatewayController {
     }
 
     // ==================== 失败重试辅助 ====================
+
+    /**
+     * 准入拒绝的终态判定：Key 停用 / 模型无后端 → 403/404（不重试）；
+     * 其余（会话忙 / 后端满 / 权重轮候 / 竞争）→ 503 排队。
+     * <p>
+     * 模型不可用是终态：重试不会变出能跑该模型的后端，必须引导客户端改模型而非空转。
+     */
+    private int terminalRejectionStatus(AdmissionScheduler.Decision decision) {
+        if (decision.retryAfterSeconds().isPresent()) {
+            return 503;
+        }
+        String reason = decision.reason();
+        if (reason != null && reason.startsWith(AdmissionScheduler.REASON_MODEL_UNAVAILABLE)) {
+            return 404;
+        }
+        return 403;
+    }
+
+    /**
+     * 从请求体字节提取 {@code model} 字段（Bug8 模型路由 + 计费数据源）。
+     * <p>
+     * 仅对 JSON 对象体有效；解析失败 / 非对象 / 无 model 字段返回 null
+     * （退化为「不限模型 / 不计费」，不影响主链路）。流式注入 stream_options
+     * 不改 model 字段，注入前后提取结果一致。
+     */
+    private String extractModel(byte[] body) {
+        if (body == null || body.length == 0) {
+            return null;
+        }
+        try {
+            JsonNode root = MAPPER.readTree(body);
+            if (root == null || !root.isObject()) {
+                return null;
+            }
+            JsonNode model = root.get("model");
+            if (model == null || model.isNull()) {
+                return null;
+            }
+            String text = model.asText();
+            return (text == null || text.isBlank()) ? null : text.trim();
+        } catch (Exception e) {
+            return null;
+        }
+    }
 
     /**
      * 为指定后端构造上游转发请求。
@@ -1032,15 +1097,27 @@ public class OpenAiGatewayController {
     /**
      * 匿名（无 {@code x-session-id}）请求的拒绝响应：快速失败，不引导排队。
      * <ul>
-     *   <li>Key 已停用或权重为 0 → 403（终态）；</li>
+     *   <li>Key 已停用 → 403（终态）；</li>
+     *   <li>请求模型无任何后端承载 → 404（终态，引导换模型）；</li>
      *   <li>其余（后端槽位已满、等级不足、槽位竞争）→ 429，
      *       附 {@code X-Queue-Reason} 便于诊断，但不带 {@code Retry-After}——
      *       与普通网关的忙时语义一致，客户端可自行决定退避节奏。</li>
      * </ul>
      */
     private Response rejected(AdmissionScheduler.Decision decision) {
-        if (AdmissionScheduler.REASON_KEY_DISABLED.equals(decision.reason())) {
-            return ResponseBuilder.error(403, decision.reason());
+        String reason = decision.reason();
+        if (AdmissionScheduler.REASON_KEY_DISABLED.equals(reason)) {
+            return ResponseBuilder.error(403, reason);
+        }
+        // 模型无后端承载：终态 404——重试不会变出能跑该模型的后端，
+        // 引导客户端换模型而不是空转排队。
+        if (reason != null && reason.startsWith(AdmissionScheduler.REASON_MODEL_UNAVAILABLE)) {
+            return ResponseBuilder.raw()
+                    .status(404)
+                    .contentType("application/json;charset=utf-8")
+                    .header("X-Queue-Reason", "model_unavailable")
+                    .body("{\"error\":{\"message\":\"" + reason
+                            + "\",\"type\":\"model_unavailable\",\"code\":\"model_unavailable\"}}");
         }
         String code = decision.reason().contains("等级") ? "level_blocked" : "backend_full";
         ResponseBuilder.RawResponse raw = ResponseBuilder.raw()
@@ -1081,8 +1158,18 @@ public class OpenAiGatewayController {
     private Response busy(AdmissionScheduler.Decision decision) {
         var retryAfter = decision.retryAfterSeconds();
         if (retryAfter.isEmpty()) {
-            // 终态（如 Key 停用）：403，不引导客户端重试
-            return ResponseBuilder.error(403, decision.reason());
+            // 终态（Key 停用 / 模型无后端）：403/404，不引导客户端重试
+            String reason = decision.reason();
+            if (reason != null && reason.startsWith(AdmissionScheduler.REASON_MODEL_UNAVAILABLE)) {
+                ResponseBuilder.RawResponse raw = ResponseBuilder.raw()
+                        .status(404)
+                        .contentType("application/json;charset=utf-8")
+                        .header("X-Queue-Reason", "model_unavailable");
+                raw.body("{\"error\":{\"message\":\"" + asciiReason(reason)
+                        + "\",\"type\":\"model_unavailable\",\"code\":\"model_unavailable\"}}");
+                return raw;
+            }
+            return ResponseBuilder.error(403, reason);
         }
         int seconds = retryAfter.get();
         ResponseBuilder.RawResponse raw = ResponseBuilder.raw()
@@ -1104,6 +1191,9 @@ public class OpenAiGatewayController {
         }
         if (reason.contains("会话")) {
             return "session_busy";
+        }
+        if (reason.contains("承载模型")) {
+            return "model_unavailable";
         }
         if (reason.contains("等级")) {
             return "level_blocked";

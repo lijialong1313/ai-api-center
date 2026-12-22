@@ -138,6 +138,56 @@ public class StatsService {
         return map;
     }
 
+    /**
+     * 按模型聚合（计费功能：模型管理页「用量 / 费用」列）。
+     * <p>
+     * 口径与 {@link #stats()} 一致：token 只累计 ADMITTED 记录（拒绝/错误无真实 usage）；
+     * cost 同样只累计 ADMITTED 且已落 cost 的记录（未定价模型 cost=null 不计入费用，
+     * 但其 token 仍计入 token 累计）。7 天窗口内按 model 字段分组，model 为空的记录
+     * 归入「(未指定模型)」一组。
+     *
+     * @return modelName → 用量聚合
+     */
+    public Map<String, ModelUsage> byModel() {
+        String cutoff = java.time.LocalDateTime.now()
+                .minusDays(RequestLogService.STATS_WINDOW_DAYS)
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+        List<RequestLog> logs = RequestLog.self().newQuery()
+                .where("created_at", ">=", cutoff)
+                .get()
+                .toObjectList();
+        Map<String, ModelUsage> map = new LinkedHashMap<>();
+        for (RequestLog r : logs) {
+            if (!RequestLog.OUTCOME_ADMITTED.equals(r.getOutcome())) {
+                continue;
+            }
+            String model = (r.getModel() == null || r.getModel().isBlank())
+                    ? "(未指定模型)" : r.getModel();
+            ModelUsage u = map.computeIfAbsent(model, k -> new ModelUsage());
+            u.requests++;
+            u.promptTokens += r.getPromptTokens();
+            u.completionTokens += r.getCompletionTokens();
+            if (r.getCost() != null) {
+                u.priced = true;
+                u.cost += r.getCost();
+            }
+        }
+        return map;
+    }
+
+    /**
+     * 7 天总费用（所有已定价模型 cost 之和）。
+     *
+     * @return 总费用；无任何已定价放行记录返回 0
+     */
+    public double totalCost() {
+        double sum = 0.0;
+        for (ModelUsage u : byModel().values()) {
+            sum += u.cost;
+        }
+        return Math.round(sum * 1_000_000.0) / 1_000_000.0;
+    }
+
     /** 14 天清理（需求 7；定时任务调用） */
     @Scheduled(fixedDelay = 3600_000L, initialDelay = 60_000L)
     public void scheduledPurge() {
@@ -177,5 +227,23 @@ public class StatsService {
         public long admitted;
         public long illegal;
         public long abandoned;
+    }
+
+    /**
+     * 单模型用量（7 天窗口，仅 ADMITTED 记录）。
+     * <p>
+     * {@code cost} 只累计已定价模型的放行记录费用；{@code priced} 标记该模型是否产生过费用，
+     * 便于管理页区分「未定价（费用按 0 计）」与「真实零费用」。
+     */
+    public static class ModelUsage {
+        public long requests;
+        public long promptTokens;
+        public long completionTokens;
+        public double cost;
+        public boolean priced;
+
+        public long totalTokens() {
+            return promptTokens + completionTokens;
+        }
     }
 }

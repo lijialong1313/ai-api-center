@@ -78,6 +78,25 @@ public class BackendPool extends BaseModel<BackendPool, Long> {
     private String defaultModel;
 
     /**
+     * 该后端承载的模型清单（JSON 数组字符串，如 {@code ["qwen3-8b","qwen3-32b"]}）。
+     * <p>
+     * 一台后端可同时服务多个模型；按模型路由时据此筛出能处理请求 {@code model} 的后端。
+     * 空 / {@code null} 表示「未登记模型清单」：路由退化为按 {@link #defaultModel} 判断，
+     * 仍无则视为「不限模型」（任意模型都可调度，兼容旧数据与单模型后端）。
+     */
+    @Column(name = "models_json")
+    private String modelsJson;
+
+    /**
+     * 该后端的上下文长度（token）。
+     * <p>
+     * 健康检查自动探测 {@code /v1/models} 时可回填，也可在管理界面手工设置。
+     * {@code null} 表示未知。
+     */
+    @Column(name = "context_length")
+    private Integer contextLength;
+
+    /**
      * 该后端要求的最低 Key 等级，默认 0（不限制）。
      * <p>
      * 例：设为 1 时，只有 {@code level >= 1} 的 Key 才会被调度到本后端。
@@ -200,6 +219,40 @@ public class BackendPool extends BaseModel<BackendPool, Long> {
 
     public String getDefaultModel() { return defaultModel; }
     public void setDefaultModel(String defaultModel) { this.defaultModel = defaultModel; }
+
+    public String getModelsJson() { return modelsJson; }
+    public void setModelsJson(String modelsJson) { this.modelsJson = modelsJson; }
+
+    public Integer getContextLength() { return contextLength; }
+    public void setContextLength(Integer contextLength) { this.contextLength = contextLength; }
+
+    /**
+     * 该后端是否能处理指定模型（按模型路由用）。
+     * <p>
+     * 判定顺序：
+     * <ol>
+     *   <li>{@code models_json} 解析出非空清单 → 清单包含该模型才返回 true；</li>
+     *   <li>清单为空但 {@code default_model} 非空 → 主模型相等才返回 true；</li>
+     *   <li>两者都空 → 返回 true（未登记即不限模型，兼容旧数据）。</li>
+     * </ol>
+     * 模型名比较大小写不敏感（上游 /v1/models 的命名与客户端上送大小写可能不一致）。
+     *
+     * @param model 请求体 {@code model} 字段；空白视为「未指定」，返回 true
+     */
+    public boolean supportsModel(String model) {
+        if (model == null || model.isBlank()) {
+            return true;
+        }
+        List<String> models = com.weacsoft.aiApiCenter.app.service.ModelNameList.parse(modelsJson);
+        if (!models.isEmpty()) {
+            return models.stream().anyMatch(m -> m != null && m.equalsIgnoreCase(model.trim()));
+        }
+        String dm = defaultModel;
+        if (dm != null && !dm.isBlank()) {
+            return dm.trim().equalsIgnoreCase(model.trim());
+        }
+        return true;
+    }
 
     /** 实际使用的鉴权头名（空则 Authorization） */
     public String resolvedAuthHeader() {

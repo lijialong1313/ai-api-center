@@ -263,7 +263,6 @@
     </div>
 </div>
 @endforeach
-@endsection
 
 <script>
     /**
@@ -282,3 +281,4 @@
         if (off) { off.style.display = showing ? 'none' : ''; }
     }
 </script>
+@endsection

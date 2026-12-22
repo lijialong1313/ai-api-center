@@ -85,6 +85,23 @@ public class RequestLog extends BaseModel<RequestLog, Long> {
     @Column(name = "completion_tokens")
     private Integer completionTokens;
 
+    /**
+     * 本次请求命中的模型名（请求体 {@code model} 字段，计费用）。
+     * <p>
+     * 由网关在准入前从请求体解析；为空表示未指定模型或解析失败。
+     */
+    @Column(name = "model")
+    private String model;
+
+    /**
+     * 本次请求费用（按 {@link AiModel} 定价 × 实际 token 用量计算）。
+     * <p>
+     * 未定价模型记 {@code null}（统计中单列「未定价」），定价模型按
+     * {@code prompt/1e6*单价 + completion/1e6*单价} 计，币种见 {@link AiModel#getCurrency()}。
+     */
+    @Column(name = "cost")
+    private Double cost;
+
     @Column(name = "created_at", fill = TimestampFill.CreatedTimeStringFill.class)
     private String createdAt;
 
@@ -129,6 +146,10 @@ public class RequestLog extends BaseModel<RequestLog, Long> {
     public void setPromptTokens(Integer promptTokens) { this.promptTokens = promptTokens; }
     public Integer getCompletionTokens() { return completionTokens == null ? 0 : completionTokens; }
     public void setCompletionTokens(Integer completionTokens) { this.completionTokens = completionTokens; }
+    public String getModel() { return model; }
+    public void setModel(String model) { this.model = model; }
+    public Double getCost() { return cost; }
+    public void setCost(Double cost) { this.cost = cost; }
     public String getCreatedAt() { return createdAt; }
     public void setCreatedAt(String createdAt) { this.createdAt = createdAt; }
     public String getUpdatedAt() { return updatedAt; }

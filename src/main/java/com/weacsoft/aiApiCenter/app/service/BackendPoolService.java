@@ -222,6 +222,22 @@ public class BackendPoolService {
     public BackendPool update(Long id, String name, String baseUrl, Integer capacity,
                               Boolean enabled, String healthPath,
                               String apiKey, String defaultModel, Integer minLevel) {
+        return update(id, name, baseUrl, capacity, enabled, healthPath, apiKey, defaultModel, minLevel, null);
+    }
+
+    /**
+     * 修改后端（含多模型清单）。
+     * <p>
+     * {@code models} 传 {@code null} 表示不修改；传空列表表示清空清单（退回按主模型/不限模型路由）。
+     * 清单以 JSON 数组存进 {@code models_json}，按模型路由据此筛选后端（Bug8）。
+     *
+     * @param models 该后端承载的模型清单，null=不改
+     * @return 更新后的实体
+     */
+    public BackendPool update(Long id, String name, String baseUrl, Integer capacity,
+                              Boolean enabled, String healthPath,
+                              String apiKey, String defaultModel, Integer minLevel,
+                              List<String> models) {
         BackendPool pool = BackendPool.findById(id);
         if (pool == null) {
             return null;
@@ -251,6 +267,9 @@ public class BackendPoolService {
         if (minLevel != null) {
             pool.setMinLevel(Math.max(0, minLevel));
         }
+        if (models != null) {
+            pool.setModelsJson(ModelNameList.toJson(models));
+        }
         pool.setUpdatedAt(TimestampFill.nowString());
         BackendPool saved = pool.save();
         configCache.invalidateWeights();
@@ -276,6 +295,10 @@ public class BackendPoolService {
 
     /**
      * 主动健康检查（文档 §5.3 的 {@code POST /admin/backends/{id}/health-check}）。
+     * <p>
+     * 探测成功后顺带做<b>模型自动发现</b>：GET {@code /v1/models} 解析上游实际承载的
+     * 模型清单与上下文长度，回填 {@code models_json} / {@code context_length}，
+     * 让「后端承载哪些模型」不用手工维护（Bug3）。解析失败不影响健康判定，只记日志。
      *
      * @param id 后端主键
      * @return 检查结果；后端不存在返回 null
@@ -290,10 +313,75 @@ public class BackendPoolService {
                 ? BackendPool.HEALTH_HEALTHY : BackendPool.HEALTH_UNHEALTHY);
         pool.setLastCheckedAt(TimestampFill.nowString());
         pool.setUpdatedAt(TimestampFill.nowString());
+        if (result.healthy()) {
+            discoverModels(pool);
+        }
         pool.save();
         log.info("[backend] 健康检查: backendId={}, status={}, detail={}",
                 pool.getBackendId(), pool.getLastHealthStatus(), result.detail());
         return result;
+    }
+
+    /**
+     * 模型自动发现：GET {@code baseUrl + /v1/models}，解析 OpenAI 兼容的
+     * {@code {"data":[{"id":...,"context_length":...}]}} 响应，回填模型清单与上下文长度。
+     * <p>
+     * 任何异常都吞掉（发现失败只是少了自动回填，不影响健康状态与既有路由）：
+     * 上游不返回该端点、响应结构变化、JSON 非法都只记 debug 日志。
+     * 上下文长度取<b>首个带数值的模型</b>的 {@code context_length}（vLLM 单实例通常
+     * 只加载一个模型，取首项即该实例的真实上下文）。
+     */
+    private void discoverModels(BackendPool pool) {
+        try {
+            String base = normalizeBaseUrl(pool.getBaseUrl());
+            if (base == null || base.isBlank()) {
+                return;
+            }
+            RestClient client = RestClient.builder()
+                    .baseUrl(base)
+                    .requestFactory(requestFactory())
+                    .build();
+            String body = client.get().uri("/v1/models").retrieve()
+                    .body(String.class);
+            if (body == null || body.isBlank()) {
+                return;
+            }
+            com.fasterxml.jackson.databind.JsonNode root =
+                    new com.fasterxml.jackson.databind.ObjectMapper().readTree(body);
+            com.fasterxml.jackson.databind.JsonNode data = root.get("data");
+            if (data == null || !data.isArray() || data.isEmpty()) {
+                return;
+            }
+            java.util.List<String> names = new java.util.ArrayList<>();
+            Integer ctx = null;
+            for (com.fasterxml.jackson.databind.JsonNode item : data) {
+                com.fasterxml.jackson.databind.JsonNode id = item.get("id");
+                if (id != null && !id.asText().isBlank()) {
+                    names.add(id.asText().trim());
+                }
+                if (ctx == null) {
+                    com.fasterxml.jackson.databind.JsonNode cl = item.get("context_length");
+                    if (cl == null) {
+                        cl = item.get("max_model_len");
+                    }
+                    if (cl != null && cl.isNumber()) {
+                        ctx = cl.asInt();
+                    }
+                }
+            }
+            if (names.isEmpty()) {
+                return;
+            }
+            pool.setModelsJson(ModelNameList.toJson(names));
+            if (ctx != null && ctx > 0) {
+                pool.setContextLength(ctx);
+            }
+            log.info("[backend] 模型自动发现: backendId={}, models={}, contextLength={}",
+                    pool.getBackendId(), names, ctx);
+        } catch (Exception e) {
+            log.debug("[backend] 模型自动发现失败（忽略）: backendId={} err={}",
+                    pool.getBackendId(), e.getMessage());
+        }
     }
 
     /**
