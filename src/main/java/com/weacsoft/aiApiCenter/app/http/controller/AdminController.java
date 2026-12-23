@@ -271,12 +271,31 @@ public class AdminController {
     /** 后端列表页。 */
     public Response backends(Request request) {
         List<BackendPool> backends = backendPoolService.list();
+        // 卡片式页面要渲染「每个后端清单里的模型 + 该模型在注册表里的配置」，
+        // 但 jblade 的 @php 静态调用（Class::method）只能走 fn("Class::method") 运行时查找，
+        // 模板里直接写全限定静态方法会编译成未注册函数名导致 500。改为控制器预先算好
+        // 两张表传给模板：modelNames（后端名→清单）、modelConfig（模型名→AiModel，可空）。
+        java.util.Map<String, java.util.List<String>> modelNames = new java.util.LinkedHashMap<>();
+        java.util.Map<String, AiModel> modelConfig = new java.util.HashMap<>();
+        for (BackendPool b : backends) {
+            java.util.List<String> names = com.weacsoft.aiApiCenter.app.service.ModelNameList
+                    .parse(b.getModelsJson());
+            modelNames.put(String.valueOf(b.getId()), names);
+            for (String n : names) {
+                AiModel m = AiModel.findByModelName(n);
+                if (m != null) {
+                    modelConfig.put(n, m);
+                }
+            }
+        }
         return ResponseBuilder.view("admin.backends", ResponseBuilder.map(
                 "title", "GPU 后端管理",
                 "user", currentAdmin.ofOrAnonymous(request),
                 "backends", backends,
                 // 集合长度在控制器算好传进去：Blade 里没有 size() 函数
                 "backendTotal", backends.size(),
+                "modelNames", modelNames,
+                "modelConfig", modelConfig,
                 "message", request.query("message"),
                 "active", "backends"
         ));
@@ -294,15 +313,20 @@ public class AdminController {
         if (request.input("minLevel") != null && minLevel == null) {
             return ResponseBuilder.error(400, "minLevel 必须是整数");
         }
+        Integer concurrency = parseIntOrNull(request.input("concurrency"));
+        if (request.input("concurrency") != null && concurrency == null) {
+            return ResponseBuilder.error(400, "concurrency 必须是整数");
+        }
         backendPoolService.create(
                 request.input("backendId"),
                 request.input("name"),
                 request.input("baseUrl"),
-                capacity,
+                concurrency != null ? concurrency : capacity,
                 request.input("healthPath"),
                 request.input("apiKey"),
                 request.input("defaultModel"),
-                minLevel
+                minLevel,
+                request.input("protocol")
         );
         return ResponseBuilder.redirect("/admin/backends?message=" + urlEncode("后端已创建"));
     }
@@ -321,11 +345,15 @@ public class AdminController {
         if (request.input("minLevel") != null && minLevel == null) {
             return ResponseBuilder.error(400, "minLevel 必须是整数");
         }
+        Integer concurrency = parseIntOrNull(request.input("concurrency"));
+        if (request.input("concurrency") != null && concurrency == null) {
+            return ResponseBuilder.error(400, "concurrency 必须是整数");
+        }
         backendPoolService.update(
                 id,
                 request.input("name"),
                 request.input("baseUrl"),
-                capacity,
+                concurrency != null ? concurrency : capacity,
                 parseBool(request.input("enabled")),
                 request.input("healthPath"),
                 // 空串表示「清空」，null 表示「不改」。表单未提交该字段时 input() 返回 null，
@@ -333,7 +361,10 @@ public class AdminController {
                 // 走例外（见 ConvertEmptyStringsToNullMiddleware），空串得以保留。
                 request.input("apiKey"),
                 request.input("defaultModel"),
-                minLevel
+                minLevel,
+                // 模型清单不在本表单改（走「获取模型列表 / 移除」），null=不改
+                (java.util.List<String>) null,
+                request.input("protocol")
         );
         return ResponseBuilder.redirect("/admin/backends?message=" + urlEncode("后端已更新"));
     }
@@ -349,7 +380,7 @@ public class AdminController {
             return ResponseBuilder.error(404, "后端不存在");
         }
         backendPoolService.update(id, null, null, null,
-                !Boolean.TRUE.equals(pool.getEnabled()), null);
+                !Boolean.TRUE.equals(pool.getEnabled()), null, null, null, null, null, null);
         return ResponseBuilder.redirect("/admin/backends?message=" + urlEncode("状态已切换"));
     }
 
@@ -408,6 +439,101 @@ public class AdminController {
         return ResponseBuilder.json(out);
     }
 
+    /**
+     * 「获取模型列表」弹窗（服务商卡片式，2026-12-23）：探测上游 {@code /v1/models}
+     * 并<b>只读返回候选清单</b>（不回填）。弹窗内标注「已在列表」、搜索、全选后
+     * 点「更新列表」才把勾选项并入该服务商的模型清单（{@link #updateBackendModels}）。
+     */
+    public Response fetchBackendModels(Request request) {
+        Long id = parseLong(request.input("id"));
+        if (id == null) {
+            return ResponseBuilder.error(400, "缺少 id");
+        }
+        BackendPool pool = backendPoolService.get(id);
+        if (pool == null) {
+            return ResponseBuilder.error(404, "后端不存在");
+        }
+        BackendPoolService.DiscoveryResult r = backendPoolService.fetchModelsForPreview(pool);
+        java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("success", r.ok());
+        if (r.ok()) {
+            out.put("models", r.names());
+            out.put("contextLength", r.contextLength());
+        } else {
+            out.put("message", r.detail());
+        }
+        return ResponseBuilder.json(out);
+    }
+
+    /**
+     * 「更新列表」：把弹窗勾选的模型并入该服务商的模型清单（保留既有、追加去重）。
+     * <p>
+     * 提交格式：{@code id}（后端主键）+ {@code models}（逗号 / 空格 / 换行分隔的模型名串）。
+     */
+    public Response updateBackendModels(Request request) {
+        Long id = parseLong(request.input("id"));
+        if (id == null) {
+            return ResponseBuilder.error(400, "缺少 id");
+        }
+        java.util.List<String> additions = com.weacsoft.aiApiCenter.app.service.ModelNameList
+                .parseDelimited(request.input("models"));
+        BackendPool updated = backendPoolService.updateBackendModels(id, additions);
+        java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
+        if (updated == null) {
+            out.put("success", false);
+            out.put("message", "后端不存在");
+            return ResponseBuilder.json(out);
+        }
+        out.put("success", true);
+        out.put("models", com.weacsoft.aiApiCenter.app.service.ModelNameList.parse(updated.getModelsJson()));
+        out.put("message", "模型清单已更新");
+        return ResponseBuilder.json(out);
+    }
+
+    /**
+     * 「移除模型」：从该服务商的模型清单移除一个模型（卡片移除按钮）。
+     * <p>
+     * 只改该服务商清单；已注册模型记录不受影响。提交格式：{@code id} + {@code model}。
+     */
+    public Response removeBackendModel(Request request) {
+        Long id = parseLong(request.input("id"));
+        if (id == null) {
+            return ResponseBuilder.error(400, "缺少 id");
+        }
+        BackendPool updated = backendPoolService.removeBackendModel(id, request.input("model"));
+        java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
+        if (updated == null) {
+            out.put("success", false);
+            out.put("message", "后端不存在");
+            return ResponseBuilder.json(out);
+        }
+        out.put("success", true);
+        out.put("models", com.weacsoft.aiApiCenter.app.service.ModelNameList.parse(updated.getModelsJson()));
+        out.put("message", "模型已移除");
+        return ResponseBuilder.json(out);
+    }
+
+    /**
+     * 「测试模型」：向该服务商发一次最小 chat 补全（max_tokens=1）验证模型可用，
+     * 结果如实返回（不写库）。提交格式：{@code id} + {@code model}。
+     */
+    public Response testBackendModel(Request request) {
+        Long id = parseLong(request.input("id"));
+        if (id == null) {
+            return ResponseBuilder.error(400, "缺少 id");
+        }
+        BackendPool pool = backendPoolService.get(id);
+        if (pool == null) {
+            return ResponseBuilder.error(404, "后端不存在");
+        }
+        BackendPoolService.ModelTestResult r = backendPoolService.testModel(pool, request.input("model"));
+        java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("success", r.ok());
+        out.put("message", r.detail());
+        out.put("status", r.status());
+        return ResponseBuilder.json(out);
+    }
+
     // ==================== 模型管理（定价 / 计费 / 用量） ====================
 
     /** 模型列表页：注册表 + 每模型 7 天用量/费用聚合。 */
@@ -440,10 +566,19 @@ public class AdminController {
         if (request.input("completionPricePerM") != null && completionPrice == null) {
             return ResponseBuilder.error(400, "completionPricePerM 必须是数字");
         }
+        Integer ctxLen = parseIntOrNull(request.input("contextLength"));
+        if (request.input("contextLength") != null && ctxLen == null) {
+            return ResponseBuilder.error(400, "contextLength 必须是整数");
+        }
         try {
+            Integer maxOut = parseIntOrNull(request.input("maxOutputTokens"));
+            if (request.input("maxOutputTokens") != null && maxOut == null) {
+                return ResponseBuilder.error(400, "maxOutputTokens 必须是整数");
+            }
             modelService.create(modelName, request.input("displayName"),
                     promptPrice, completionPrice, request.input("currency"),
-                    parseBool(request.input("enabled")));
+                    parseBool(request.input("enabled")),
+                    ctxLen, maxOut, request.input("inputTypes"), request.input("reasoningLevel"));
         } catch (IllegalArgumentException e) {
             return ResponseBuilder.error(400, e.getMessage());
         }
@@ -468,11 +603,20 @@ public class AdminController {
         if (request.input("contextLength") != null && ctxLen == null) {
             return ResponseBuilder.error(400, "contextLength 必须是整数");
         }
-        com.weacsoft.aiApiCenter.app.model.AiModel updated = modelService.update(id, request.input("displayName"),
-                promptPrice, completionPrice, request.input("currency"),
-                ctxLen, parseBool(request.input("enabled")));
-        if (updated == null) {
-            return ResponseBuilder.error(404, "模型不存在");
+        Integer maxOut = parseIntOrNull(request.input("maxOutputTokens"));
+        if (request.input("maxOutputTokens") != null && maxOut == null) {
+            return ResponseBuilder.error(400, "maxOutputTokens 必须是整数");
+        }
+        try {
+            com.weacsoft.aiApiCenter.app.model.AiModel updated = modelService.update(id, request.input("displayName"),
+                    promptPrice, completionPrice, request.input("currency"),
+                    ctxLen, parseBool(request.input("enabled")),
+                    maxOut, request.input("inputTypes"), request.input("reasoningLevel"));
+            if (updated == null) {
+                return ResponseBuilder.error(404, "模型不存在");
+            }
+        } catch (IllegalArgumentException e) {
+            return ResponseBuilder.error(400, e.getMessage());
         }
         return ResponseBuilder.redirect("/admin/models?message=" + urlEncode("模型已更新"));
     }
@@ -500,6 +644,49 @@ public class AdminController {
         boolean ok = modelService.delete(id);
         String msg = ok ? "模型已删除" : "模型不存在或删除失败";
         return ResponseBuilder.redirect("/admin/models?message=" + urlEncode(msg));
+    }
+
+    /**
+     * 一键自动创建全部探测到的模型（2026-12-23）：汇总所有 GPU 后端已登记 / 探测到的
+     * 模型批量注册（默认未定价、启用），幂等跳过已有 model_name，用户随后只需改定价。
+     */
+    public Response autoCreateModels(Request request) {
+        ModelService.AutoCreateResult r = modelService.autoCreateDiscovered();
+        String msg = "自动创建完成：新增 " + r.createdCount() + " 个，跳过已存在 "
+                + r.skippedCount() + " 个" + (r.createdCount() > 0
+                ? "（" + String.join("、", r.created()) + "），请逐条补定价" : "");
+        return ResponseBuilder.redirect("/admin/models?message=" + urlEncode(msg));
+    }
+
+    /**
+     * 服务商卡片「模型展开配置」保存（显示名 / 上下文 / 最大输出 / 输入类型 / 推理档位）。
+     * <p>
+     * 定价字段不在这里（统一在模型管理页改）；模型名只读。
+     */
+    public Response updateModelCardConfig(Request request) {
+        Long id = parseLong(request.input("id"));
+        if (id == null) {
+            return ResponseBuilder.error(400, "缺少 id");
+        }
+        Integer contextLength = parseIntOrNull(request.input("contextLength"));
+        if (request.input("contextLength") != null && contextLength == null) {
+            return ResponseBuilder.error(400, "contextLength 必须是整数");
+        }
+        Integer maxOutput = parseIntOrNull(request.input("maxOutputTokens"));
+        if (request.input("maxOutputTokens") != null && maxOutput == null) {
+            return ResponseBuilder.error(400, "maxOutputTokens 必须是整数");
+        }
+        try {
+            AiModel updated = modelService.updateCardConfig(id, request.input("displayName"),
+                    contextLength, maxOutput, request.input("inputTypes"), request.input("reasoningLevel"),
+                    request.input("modelName"));
+            if (updated == null) {
+                return ResponseBuilder.error(404, "模型不存在");
+            }
+        } catch (IllegalArgumentException e) {
+            return ResponseBuilder.error(400, e.getMessage());
+        }
+        return ResponseBuilder.redirect("/admin/models?message=" + urlEncode("模型配置已更新"));
     }
     // ==================== 管理员管理 ====================
 

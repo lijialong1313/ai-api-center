@@ -10,74 +10,18 @@
 </div>
 @endif
 
-<div class="md-card">
+{{-- 服务商卡片式列表（2026-12-23 改版：表格改卡片，每个服务商一张卡） --}}
+@if($backendTotal > 0)
+<div class="md-card-stack">
+@foreach($backends as $backend)
+@php($models = $modelNames[$backend->getId()] ?? [])
+<div class="md-card provider-card">
     <div class="md-card-header">
         <div>
-            <h2 class="md-card-title">GPU 后端</h2>
-            <div class="md-hint" style="margin-top:4px">vLLM 推理后端实例：容量=最大并行槽位（与 max_num_seqs 对齐）；健康检查探测 healthPath，404 时自动回退 /v1/models。</div>
-        </div>
-        <div style="display:flex;align-items:center;gap:10px">
-            <span class="md-chip md-chip--neutral">共 {{ $backendTotal }} 个</span>
-            <button type="button" class="md-btn" onclick="mdToggleDialog('createBackendDialog')">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
-                添加后端
-            </button>
-        </div>
-    </div>
-</div>
-
-@if($backendTotal > 0)
-<div class="md-table-wrap">
-    <table class="md-table">
-        <thead>
-        <tr>
-            <th>名称</th>
-            <th>地址</th>
-            <th>容量</th>
-            <th>等级门槛</th>
-            <th>上游 Key</th>
-            <th>状态</th>
-            <th>健康</th>
-            <th style="text-align:right">操作</th>
-        </tr>
-        </thead>
-        <tbody>
-        @foreach($backends as $backend)
-        <tr>
-            <td>
-                {{ $backend->getName() }}<br>
-                <span class="mono muted" style="font-size:11px">{{ $backend->getBackendId() }}</span>
-            </td>
-            <td>
-                <span class="mono" style="font-size:12px;word-break:break-all">{{ $backend->getBaseUrl() }}</span><br>
-                <span class="muted" style="font-size:11px">{{ $backend->resolvedHealthPath() }}</span>
-            </td>
-            <td><span class="md-chip">{{ $backend->getCapacity() }}</span></td>
-            <td>
-                @if($backend->getMinLevel() > 0)
-                <span class="md-chip md-chip--warn">&ge; {{ $backend->getMinLevel() }}</span>
-                @else
-                <span class="md-chip md-chip--neutral">不限</span>
-                @endif
-            </td>
-            <td>
-                @if($backend->hasApiKey())
-                <span class="mono" style="font-size:11px">{{ $backend->maskedApiKey() }}</span>
-                @else
-                <span class="muted" style="font-size:11px">—（透传客户端 Key）</span>
-                @endif
-            </td>
-            <td>
-                {{-- 服务端 toggle 是「翻转」语义：复选框只反映当前状态，翻转由服务端完成 --}}
-                <form method="post" action="/admin/backends/toggle">
-                    <input type="hidden" name="id" value="{{ $backend->getId() }}">
-                    <label class="md-switch" title="{{ $backend->getEnabled() ? '点击禁用' : '点击启用' }}">
-                        <input type="checkbox" @if($backend->getEnabled())checked@endif onchange="this.form.submit()">
-                        <span class="md-switch-track"></span>
-                    </label>
-                </form>
-            </td>
-            <td>
+            <h2 class="md-card-title">{{ $backend->getName() }}</h2>
+            <div class="md-hint" style="margin-top:4px">
+                <span class="mono">{{ $backend->getBackendId() }}</span>
+                · {{ count($models) }} 个模型
                 @if($backend->getLastHealthStatus() == 'HEALTHY')
                 <span class="md-chip md-chip--ok">健康</span>
                 @elseif($backend->getLastHealthStatus() == 'UNHEALTHY')
@@ -85,67 +29,211 @@
                 @else
                 <span class="md-chip md-chip--neutral">未检测</span>
                 @endif
-                @if($backend->getLastCheckedAt() != null)
-                <br><span class="muted" style="font-size:11px">{{ $backend->getLastCheckedAt() }}</span>
+                @if($backend->getEnabled())
+                <span class="md-chip md-chip--primary">已启用</span>
+                @else
+                <span class="md-chip md-chip--neutral">已停用</span>
                 @endif
-            </td>
-            <td>
-                <div class="md-cell-actions">
-                    <button type="button" class="md-icon-btn md-icon-btn--sm" title="编辑" aria-label="编辑后端"
-                            onclick="mdToggleDialog('editBackendDialog-{{ $backend->getId() }}')">
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
-                    </button>
-                    <form method="post" action="/admin/backends/discover-models/{{ $backend->getId() }}" id="discoverForm-{{ $backend->getId() }}">
-                        <button type="submit" class="md-icon-btn md-icon-btn--sm" title="获取模型（自动发现上游承载的模型并回填清单）" aria-label="获取模型">
-                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm0 18a8 8 0 110-16 8 8 0 010 16zm1-13h-2v4H7v2h4v4h2v-4h4v-2h-4V7z"/></svg>
+            </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px">
+            {{-- 启停：服务端 toggle 是「翻转」语义 --}}
+            <form method="post" action="/admin/backends/toggle">
+                <input type="hidden" name="id" value="{{ $backend->getId() }}">
+                <label class="md-switch" title="{{ $backend->getEnabled() ? '点击禁用' : '点击启用' }}">
+                    <input type="checkbox" @if($backend->getEnabled())checked@endif onchange="this.form.submit()">
+                    <span class="md-switch-track"></span>
+                </label>
+            </form>
+            <form method="post" action="/admin/backends/health-check">
+                <input type="hidden" name="id" value="{{ $backend->getId() }}">
+                <button type="submit" class="md-icon-btn md-icon-btn--sm" title="立即健康检查" aria-label="立即健康检查">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>
+                </button>
+            </form>
+            <button type="button" class="md-icon-btn md-icon-btn--sm" title="编辑服务商" aria-label="编辑服务商"
+                    onclick="mdToggleDialog('editBackendDialog-{{ $backend->getId() }}')">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
+            </button>
+        </div>
+    </div>
+    <div class="md-card-body">
+        {{-- 连接方式（照参考图 01/02：名字 / API key 掩码+已保存删除 / 接口地址 / 协议 + 测试按钮） --}}
+        <div class="provider-section-title">连接方式</div>
+        <div class="provider-rows">
+            <div class="provider-row">
+                <label class="provider-label" for="backendName-{{ $backend->getId() }}">名字</label>
+                <input class="md-input" type="text" id="backendName-{{ $backend->getId() }}" name="name" value="{{ $backend->getName() }}" form="backendForm-{{ $backend->getId() }}">
+            </div>
+            <div class="provider-row">
+                <label class="provider-label" for="backendApiKey-{{ $backend->getId() }}">API key</label>
+                <div style="display:flex;align-items:center;gap:8px;flex:1">
+                    <div style="display:flex;align-items:center;gap:6px;flex:1">
+                        <input class="md-input" type="password" name="apiKey" id="backendApiKey-{{ $backend->getId() }}"
+                               placeholder="@if($backend->hasApiKey())已保存（留空保持不变）@else未设置，可填入@endif" autocomplete="new-password" style="flex:1" form="backendForm-{{ $backend->getId() }}">
+                        <button type="button" class="md-icon-btn md-icon-btn--sm" title="显示 / 隐藏" aria-label="显示或隐藏上游 API Key"
+                                onclick="mdToggleSecret('backendApiKey-{{ $backend->getId() }}', this)">
+                            <svg class="md-eye-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg>
+                            <svg class="md-eye-off" viewBox="0 0 24 24" aria-hidden="true" style="display:none"><path d="M12 7c2.76 0 5 2.24 5 5 0 .65-.13 1.26-.36 1.83l2.92 2.92c1.51-1.26 2.7-2.89 3.43-4.75-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-3.98.7l2.16 2.16C10.74 7.13 11.35 7 12 7zM2 4.27l2.28 2.28.46.46C3.08 8.3 1.78 10.02 1 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84l.42.42L19.73 22 21 20.73 3.27 3 2 4.27zM7.53 9.8l1.55 1.55c-.05.21-.08.43-.08.65 0 1.66 1.34 3 3 3 .22 0 .44-.03.65-.08l1.55 1.55c-.67.33-1.41.53-2.2.53-2.76 0-5-2.24-5-5 0-.79.2-1.53.53-2.2zm4.31-.78l3.15 3.15.02-.16c0-1.66-1.34-3-3-3l-.17.01z"/></svg>
                         </button>
-                    </form>
-                    {{-- 获取模型：AJAX 提交，成功后就地提示并刷新页面以显示回填的模型清单 --}}
-                    <script>
-                    (function () {
-                        var f = document.getElementById('discoverForm-{{ $backend->getId() }}');
-                        if (!f) return;
-                        f.addEventListener('submit', function (e) {
-                            e.preventDefault();
-                            var btn = f.querySelector('button');
-                            if (btn) { btn.disabled = true; btn.title = '发现中…'; }
-                            fetch(f.action, { method: 'POST', headers: { 'Accept': 'application/json' } })
-                                .then(function (r) { return r.json(); })
-                                .then(function (j) {
-                                    if (j && j.success) {
-                                        alert('发现成功：' + (j.message || (j.models || []).join(', ')));
-                                        location.reload();
-                                    } else {
-                                        alert('发现失败：' + ((j && j.message) || '未知错误'));
-                                        if (btn) { btn.disabled = false; btn.title = '获取模型'; }
-                                    }
-                                })
-                                .catch(function (err) {
-                                    alert('发现失败：' + err);
-                                    if (btn) { btn.disabled = false; btn.title = '获取模型'; }
-                                });
-                        });
-                    })();
-                    </script>
-                    <form method="post" action="/admin/backends/health-check">
+                    </div>
+                    @if($backend->hasApiKey())
+                    <span class="provider-saved">✓ 已保存</span>
+                    <button type="button" class="md-btn md-btn--sm md-btn--danger"
+                            onclick="mdConfirm('删除上游 API Key 后将透传客户端 Key。确定删除？','删除 API key').then(function(ok){ if(ok) document.getElementById('backendClearKey-{{ $backend->getId() }}').submit(); })">删除</button>
+                    <form method="post" action="/admin/backends/update" id="backendClearKey-{{ $backend->getId() }}" style="display:none">
                         <input type="hidden" name="id" value="{{ $backend->getId() }}">
-                        <button type="submit" class="md-icon-btn md-icon-btn--sm" title="立即健康检查" aria-label="立即健康检查">
-                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>
-                        </button>
+                        <input type="hidden" name="apiKey" value="">
                     </form>
-                    <form method="post" action="/admin/backends/delete" id="delBackendForm-{{ $backend->getId() }}">
-                        <input type="hidden" name="id" value="{{ $backend->getId() }}">
-                        <button type="button" class="md-icon-btn md-icon-btn--sm md-icon-btn--danger" title="删除" aria-label="删除后端"
-                                onclick="mdConfirm('删除后新请求不再调度到该后端。确定删除？').then(function (ok) { if (ok) document.getElementById('delBackendForm-{{ $backend->getId() }}').submit(); })">
-                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
-                        </button>
-                    </form>
+                    @endif
                 </div>
-            </td>
-        </tr>
-        @endforeach
-        </tbody>
-    </table>
+            </div>
+            <div class="provider-row">
+                <label class="provider-label" for="backendUrl-{{ $backend->getId() }}">接口地址</label>
+                <input class="md-input mono" type="text" id="backendUrl-{{ $backend->getId() }}" name="baseUrl" value="{{ $backend->getBaseUrl() }}" form="backendForm-{{ $backend->getId() }}">
+            </div>
+            <div class="provider-row">
+                <label class="provider-label" for="backendProtocol-{{ $backend->getId() }}">协议</label>
+                <select class="md-select" id="backendProtocol-{{ $backend->getId() }}" name="protocol" form="backendForm-{{ $backend->getId() }}">
+                    <option value="">OpenAI Chat Completions</option>
+                    <option value="OpenAI Responses" @if($backend->resolvedProtocol() == 'OpenAI Responses')selected@endif>OpenAI Responses</option>
+                    <option value="Anthropic Messages" @if($backend->resolvedProtocol() == 'Anthropic Messages')selected@endif>Anthropic Messages</option>
+                    <option value="Ollama" @if($backend->resolvedProtocol() == 'Ollama')selected@endif>Ollama</option>
+                </select>
+            </div>
+        </div>
+        <div style="margin-top:8px">
+            <button type="button" class="md-btn md-btn--tonal md-btn--sm" onclick="mdTestBackend({{ $backend->getId() }})">⚡ 测试</button>
+        </div>
+        {{-- 隐藏的统一保存表单：名字 / apiKey / 接口地址 / 协议 / 主模型 --}}
+        <form method="post" action="/admin/backends/update" id="backendForm-{{ $backend->getId() }}">
+            <input type="hidden" name="id" value="{{ $backend->getId() }}">
+            <input type="hidden" name="defaultModel" value="{{ $backend->getDefaultModel() }}">
+            {{-- 模型清单（卡片式由「获取模型列表/移除」维护；此字段保留给手工编辑对话框） --}}
+            <input type="hidden" name="models" value="{{ $backend->getModelsJson() }}">
+        </form>
+        {{-- 模型区（照参考图：模型 N + 获取模型列表 + 添加 + 模型条目行） --}}
+        <div class="provider-section-title" style="margin-top:16px">
+            模型 <span class="md-chip md-chip--neutral">{{ count($models) }}</span>
+            <span style="flex:1"></span>
+            {{-- 「获取模型列表」弹窗探测上游清单并追加；discover-models 保留为等价入口（测试/脚本用） --}}
+            <form method="post" action="/admin/backends/discover-models/{{ $backend->getId() }}" style="display:inline" onsubmit="return false"></form>
+            <button type="button" class="md-btn md-btn--sm" onclick="mdOpenFetchModels({{ $backend->getId() }}, this)">⟳ 获取模型列表</button>
+            <span class="md-existing-models" data-existing="{{ $backend->getModelsJson() }}" hidden></span>
+            <button type="button" class="md-btn md-btn--sm md-btn--tonal" onclick="mdAddModel({{ $backend->getId() }})">＋ 添加</button>
+        </div>
+        @if(empty($models))
+        <div class="md-hint" style="padding:10px 0">该服务商还没有模型：点「获取模型列表」自动探测，或点「添加」手工填写。</div>
+        @else
+        <div class="provider-models">
+            @foreach($models as $modelName)
+            @php($m = $modelConfig[$modelName] ?? null)
+            <div class="provider-model-row">
+                <span class="provider-model-name">{{ $modelName }}</span>
+                <span style="flex:1"></span>
+                @if($m != null)
+                    @if($m->getContextLength() != null)
+                    <span class="md-chip md-chip--neutral">{{ $m->getContextLength() }}</span>
+                    @endif
+                    @if($m->getMaxOutputTokens() != null)
+                    <span class="md-chip md-chip--neutral">输出 {{ $m->getMaxOutputTokens() }}</span>
+                    @endif
+                    @if($m->getReasoningLevel() != null && !$m->getReasoningLevel().isBlank() && $m->getReasoningLevel() != 'off')
+                    <span class="md-chip md-chip--warn">推理</span>
+                    @endif
+                    @if($m->getInputTypes() != null && !$m->getInputTypes().isBlank())
+                    <span class="md-chip md-chip--neutral">{{ $m->getInputTypes() }}</span>
+                    @endif
+                    <button type="button" class="md-icon-btn md-icon-btn--sm" title="展开配置" aria-label="展开模型配置"
+                            onclick="mdToggleModelConfig('{{ $backend->getId() }}-{{ $modelName }}')">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.83L15.17 9 16.58 7.59 12 3 7.41 7.59 8.83 9 12 5.83zm0 12.34L8.83 15 7.42 16.41 12 21l4.59-4.59L15.17 15 12 18.17z"/></svg>
+                    </button>
+                    <button type="button" class="md-icon-btn md-icon-btn--sm md-icon-btn--danger" title="从服务商移除" aria-label="从服务商移除模型"
+                            onclick="mdConfirm('从该服务商的模型清单移除 {{ $modelName }}？已注册的模型记录不受影响。','移除模型').then(function(ok){ if(ok) mdRemoveModel({{ $backend->getId() }}, '{{ $modelName }}'); })">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
+                    </button>
+                @else
+                    <span class="md-chip md-chip--neutral">未注册</span>
+                @endif
+            </div>
+            @if($m != null)
+            <div class="model-config" id="modelConfig-{{ $backend->getId() }}-{{ $modelName }}" style="display:none">
+                <form method="post" action="/admin/models/card-config">
+                    <input type="hidden" name="id" value="{{ $m->getId() }}">
+                    <div class="md-field--grid">
+                        <div class="md-field">
+                            <label>显示名称</label>
+                            <input class="md-input" type="text" name="displayName" value="{{ $m->getDisplayName() }}">
+                        </div>
+                        <div class="md-field">
+                            <label>模型 ID</label>
+                            <input class="md-input mono" type="text" name="modelName" value="{{ $m->getModelName() }}">
+                        </div>
+                        <div class="md-field">
+                            <label>上下文窗口</label>
+                            <input class="md-input" type="number" name="contextLength" value="{{ $m->getContextLength() }}" min="0" step="1" placeholder="可空">
+                        </div>
+                        <div class="md-field">
+                            <label>最大输出</label>
+                            <input class="md-input" type="number" name="maxOutputTokens" value="{{ $m->getMaxOutputTokens() }}" min="0" step="1" placeholder="可空">
+                        </div>
+                        <div class="md-field">
+                            <label>输入</label>
+                            <input class="md-input" type="text" name="inputTypes" value="{{ $m->getInputTypes() }}" placeholder="text 或 text,image">
+                        </div>
+                        <div class="md-field">
+                            <label>推理</label>
+                            <select class="md-select" name="reasoningLevel">
+                                <option value="" @if(empty($m->getReasoningLevel()) || $m->getReasoningLevel() == 'off')selected@endif>关</option>
+                                <option value="minimal" @if($m->getReasoningLevel() == 'minimal')selected@endif>极低</option>
+                                <option value="low" @if($m->getReasoningLevel() == 'low')selected@endif>低</option>
+                                <option value="medium" @if($m->getReasoningLevel() == 'medium')selected@endif>中</option>
+                                <option value="high" @if($m->getReasoningLevel() == 'high')selected@endif>高</option>
+                                <option value="xhigh" @if($m->getReasoningLevel() == 'xhigh')selected@endif>超高</option>
+                                <option value="max" @if($m->getReasoningLevel() == 'max')selected@endif>最大</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="md-dialog-actions" style="margin-top:8px">
+                        <button type="submit" class="md-btn md-btn--sm">保存配置</button>
+                    </div>
+                </form>
+                <div style="margin-top:6px">
+                    <button type="button" class="md-btn md-btn--sm md-btn--tonal" onclick="mdTestModel({{ $backend->getId() }}, '{{ $m->getModelName() }}', this)">⚡ 测试模型</button>
+                </div>
+            </div>
+            @endif
+            @endforeach
+        </div>
+        @endif
+        {{-- 高级（照参考图：重试策略，当前仅展示；网关行为不变） --}}
+        <div class="provider-section-title" style="margin-top:16px">高级</div>
+        <div class="provider-rows">
+            <div class="provider-row">
+                <span class="provider-label">重试</span>
+                <span class="md-chip md-chip--neutral">默认（临时错误自动换下一个可用后端重试）</span>
+            </div>
+            <div class="provider-row">
+                <span class="provider-label">最低 Key 等级</span>
+                <span class="md-chip md-chip--neutral">@if($backend->getMinLevel() > 0)≥ {{ $backend->getMinLevel() }}@else不限@endif</span>
+            </div>
+            <div class="provider-row">
+                <span class="provider-label">容量</span>
+                <span class="md-chip md-chip--neutral">{{ $backend->getCapacity() }}</span>
+            </div>
+        </div>
+    </div>
+    <div class="provider-footer">
+        <form method="post" action="/admin/backends/delete" id="delBackendForm-{{ $backend->getId() }}">
+            <input type="hidden" name="id" value="{{ $backend->getId() }}">
+            <button type="button" class="md-btn md-btn--sm md-btn--danger"
+                    onclick="mdConfirm('删除后新请求不再调度到该后端。确定删除？','删除服务商').then(function (ok) { if (ok) document.getElementById('delBackendForm-{{ $backend->getId() }}').submit(); })">
+                🗑 删除服务商
+            </button>
+        </form>
+    </div>
+</div>
+@endforeach
 </div>
 @else
 <div class="md-empty">
@@ -205,6 +293,16 @@
                         <label>最低 Key 等级</label>
                         <input class="md-input" type="number" name="minLevel" value="0" min="0" max="99">
                         <div class="md-hint">仅服务等级 ≥ 该值的 Key</div>
+                    </div>
+                    <div class="md-field">
+                        <label>协议</label>
+                        <select class="md-select" name="protocol">
+                            <option value="">OpenAI Chat Completions</option>
+                            <option value="OpenAI Responses">OpenAI Responses</option>
+                            <option value="Anthropic Messages">Anthropic Messages</option>
+                            <option value="Ollama">Ollama</option>
+                        </select>
+                        <div class="md-hint">留空按 OpenAI Chat Completions</div>
                     </div>
                     <div class="md-field md-field--full">
                         <label>模型清单（models_json）</label>
@@ -278,6 +376,15 @@
                         <input class="md-input" type="number" name="minLevel" value="{{ $backend->getMinLevel() }}" min="0" max="99">
                         <div class="md-hint">仅服务等级 ≥ 该值的 Key</div>
                     </div>
+                    <div class="md-field">
+                        <label>协议</label>
+                        <select class="md-select" name="protocol">
+                            <option value="" @if($backend->resolvedProtocol() == 'OpenAI Chat Completions')selected@endif>OpenAI Chat Completions</option>
+                            <option value="OpenAI Responses" @if($backend->resolvedProtocol() == 'OpenAI Responses')selected@endif>OpenAI Responses</option>
+                            <option value="Anthropic Messages" @if($backend->resolvedProtocol() == 'Anthropic Messages')selected@endif>Anthropic Messages</option>
+                            <option value="Ollama" @if($backend->resolvedProtocol() == 'Ollama')selected@endif>Ollama</option>
+                        </select>
+                    </div>
                     <div class="md-field md-field--full">
                         <label>模型清单（models_json）</label>
                         <input class="md-input" type="text" name="models" value="{{ $backend->getModelsJson() }}" placeholder='["qwen3.8-27b"]'>
@@ -293,4 +400,192 @@
     </div>
 </div>
 @endforeach
+
+{{-- 「获取模型列表」弹窗（照参考图 02：搜索 + 全选 + 勾选清单 + 已在列表标注 + 已选 N 个 + 更新列表） --}}
+<div class="md-dialog-overlay" id="fetchModelsDialog">
+    <div class="md-dialog" role="dialog" aria-modal="true">
+        <div class="md-dialog-title">获取模型列表</div>
+        <div class="md-dialog-body" id="fetchModelsStatus" style="margin-bottom:8px">正在探测上游模型清单…</div>
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+            <input class="md-input" type="text" id="fetchModelsSearch" placeholder="搜索模型" style="flex:1" oninput="mdFilterFetchModels()">
+            <button type="button" class="md-btn md-btn--sm" onclick="mdToggleSelectAll()">全选</button>
+        </div>
+        <div id="fetchModelsList" style="max-height:320px;overflow:auto;display:flex;flex-direction:column;gap:2px"></div>
+        <div class="md-dialog-actions" style="margin-top:12px;align-items:center">
+            <span class="md-hint" id="fetchModelsCount" style="flex:1">已选 0 个</span>
+            <button type="button" class="md-btn md-btn--text" onclick="mdToggleDialog('fetchModelsDialog')">取消</button>
+            <button type="button" class="md-btn" id="fetchModelsUpdate" onclick="mdUpdateBackendModels()">更新列表</button>
+        </div>
+    </div>
+</div>
+
+<script>
+(function () {
+    // 「获取模型列表」弹窗状态：当前后端 id + 探测到的模型名 + 既有清单（标注「已在列表」）
+    var state = { backendId: null, existing: [], fetched: [] };
+
+    window.mdOpenFetchModels = function (backendId, btn) {
+        state.backendId = backendId;
+        // 既有清单从同区块隐藏 span 的 data-existing 读（模板已转义，DOM 自动还原）
+        var span = btn ? btn.closest('.provider-section-title').querySelector('.md-existing-models') : null;
+        var raw = span ? (span.getAttribute('data-existing') || '[]') : '[]';
+        try { state.existing = JSON.parse(raw); } catch (e) { state.existing = []; }
+        state.fetched = [];
+        document.getElementById('fetchModelsStatus').textContent = '正在探测上游模型清单…';
+        document.getElementById('fetchModelsSearch').value = '';
+        document.getElementById('fetchModelsList').innerHTML = '';
+        document.getElementById('fetchModelsCount').textContent = '已选 0 个';
+        document.getElementById('fetchModelsUpdate').disabled = true;
+        mdToggleDialog('fetchModelsDialog');
+        fetch('/admin/backends/fetch-models', {
+            method: 'POST',
+            headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: 'id=' + encodeURIComponent(backendId)
+        }).then(function (r) { return r.json(); }).then(function (j) {
+            if (j && j.success) {
+                state.fetched = j.models || [];
+                document.getElementById('fetchModelsStatus').textContent =
+                    '上游返回 ' + state.fetched.length + ' 个模型' + (j.contextLength ? '（上下文 ' + j.contextLength + '）' : '');
+                mdRenderFetchModels();
+                document.getElementById('fetchModelsUpdate').disabled = false;
+            } else {
+                document.getElementById('fetchModelsStatus').textContent =
+                    '获取失败：' + ((j && j.message) || '未知错误');
+            }
+        }).catch(function (err) {
+            document.getElementById('fetchModelsStatus').textContent = '获取失败：' + err;
+        });
+    };
+
+    function mdRenderFetchModels() {
+        var kw = (document.getElementById('fetchModelsSearch').value || '').trim().toLowerCase();
+        var list = document.getElementById('fetchModelsList');
+        list.innerHTML = '';
+        state.fetched.forEach(function (name) {
+            if (kw && name.toLowerCase().indexOf(kw) === -1) return;
+            var inList = state.existing.some(function (m) { return m && m.toLowerCase() === name.toLowerCase(); });
+            var row = document.createElement('label');
+            row.style.cssText = 'display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:8px;cursor:pointer';
+            var cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.checked = !inList;           // 已在列表的不默认勾选（更新=追加新模型）
+            cb.disabled = inList;
+            cb.className = 'fetch-model-cb';
+            cb.addEventListener('change', mdUpdateFetchCount);
+            var nm = document.createElement('span');
+            nm.textContent = name;
+            nm.style.cssText = 'font-family:ui-monospace,Consolas,monospace;font-size:13px;flex:1';
+            row.appendChild(cb);
+            row.appendChild(nm);
+            if (inList) {
+                var tag = document.createElement('span');
+                tag.className = 'md-chip md-chip--neutral';
+                tag.textContent = '已在列表';
+                row.appendChild(tag);
+            }
+            list.appendChild(row);
+        });
+        if (!list.children.length) {
+            list.innerHTML = '<div class="md-hint" style="padding:10px">没有匹配的模型</div>';
+        }
+        mdUpdateFetchCount();
+    }
+
+    window.mdFilterFetchModels = mdRenderFetchModels;
+
+    window.mdToggleSelectAll = function () {
+        var cbs = document.querySelectorAll('#fetchModelsList .fetch-model-cb:not(:disabled)');
+        var allOn = Array.prototype.every.call(cbs, function (c) { return c.checked; });
+        Array.prototype.forEach.call(cbs, function (c) { c.checked = !allOn; });
+        mdUpdateFetchCount();
+    };
+
+    function mdUpdateFetchCount() {
+        var n = 0;
+        document.querySelectorAll('#fetchModelsList .fetch-model-cb').forEach(function (c) { if (c.checked) n++; });
+        document.getElementById('fetchModelsCount').textContent = '已选 ' + n + ' 个';
+    }
+
+    window.mdUpdateBackendModels = function () {
+        var picked = [];
+        document.querySelectorAll('#fetchModelsList .fetch-model-cb').forEach(function (c) { if (c.checked) picked.push(c.parentNode.querySelector('span').textContent); });
+        if (!picked.length) { mdToast('请先勾选模型'); return; }
+        var btn = document.getElementById('fetchModelsUpdate');
+        btn.disabled = true;
+        fetch('/admin/backends/update-models', {
+            method: 'POST',
+            headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: 'id=' + encodeURIComponent(state.backendId) + '&models=' + encodeURIComponent(picked.join(','))
+        }).then(function (r) { return r.json(); }).then(function (j) {
+            btn.disabled = false;
+            if (j && j.success) { mdToast(j.message || '模型清单已更新'); location.reload(); }
+            else { mdToast('更新失败：' + ((j && j.message) || '未知错误')); }
+        }).catch(function (err) { btn.disabled = false; mdToast('更新失败：' + err); });
+    };
+
+    // 卡片「添加」：手工填模型名（逗号/空格分隔），并入该服务商清单
+    window.mdAddModel = function (backendId) {
+        var name = window.prompt('输入模型名（多个用逗号或空格分隔）：', '');
+        if (name == null) return;
+        name = name.trim();
+        if (!name) { mdToast('模型名不能为空'); return; }
+        fetch('/admin/backends/update-models', {
+            method: 'POST',
+            headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: 'id=' + encodeURIComponent(backendId) + '&models=' + encodeURIComponent(name)
+        }).then(function (r) { return r.json(); }).then(function (j) {
+            if (j && j.success) { mdToast(j.message || '模型清单已更新'); location.reload(); }
+            else { mdToast('添加失败：' + ((j && j.message) || '未知错误')); }
+        }).catch(function (err) { mdToast('添加失败：' + err); });
+    };
+
+    // 卡片「测试」：对主模型发最小补全验证连通
+    window.mdTestBackend = function (backendId) {
+        mdToast('测试中…');
+        fetch('/admin/backends/test-model', {
+            method: 'POST',
+            headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: 'id=' + encodeURIComponent(backendId) + '&model='
+        }).then(function (r) { return r.json(); }).then(function (j) {
+            mdToast(j && j.message ? j.message : '测试失败');
+        }).catch(function (err) { mdToast('测试失败：' + err); });
+    };
+
+    // 模型行「测试模型」
+    window.mdTestModel = function (backendId, modelName, btn) {
+        if (btn) { btn.disabled = true; btn.textContent = '⚡ 测试中…'; }
+        fetch('/admin/backends/test-model', {
+            method: 'POST',
+            headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: 'id=' + encodeURIComponent(backendId) + '&model=' + encodeURIComponent(modelName)
+        }).then(function (r) { return r.json(); }).then(function (j) {
+            mdToast(j && j.message ? j.message : '测试失败');
+            if (btn) { btn.disabled = false; btn.textContent = '⚡ 测试模型'; }
+        }).catch(function (err) {
+            mdToast('测试失败：' + err);
+            if (btn) { btn.disabled = false; btn.textContent = '⚡ 测试模型'; }
+        });
+    };
+
+    // 模型行「移除」：从该服务商清单移除（已注册模型记录不受影响）
+    window.mdRemoveModel = function (backendId, modelName) {
+        fetch('/admin/backends/remove-model', {
+            method: 'POST',
+            headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: 'id=' + encodeURIComponent(backendId) + '&model=' + encodeURIComponent(modelName)
+        }).then(function (r) { return r.json(); }).then(function (j) {
+            if (j && j.success) { mdToast(j.message || '模型已移除'); location.reload(); }
+            else { mdToast('移除失败：' + ((j && j.message) || '未知错误')); }
+        }).catch(function (err) { mdToast('移除失败：' + err); });
+    };
+
+    // 模型行展开 / 收起配置面板
+    window.mdToggleModelConfig = function (key) {
+        var el = document.getElementById('modelConfig-' + key);
+        if (!el) return;
+        el.style.display = el.style.display === 'none' ? '' : 'none';
+    };
+})();
+</script>
+
 @endsection

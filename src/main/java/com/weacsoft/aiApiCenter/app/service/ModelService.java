@@ -63,6 +63,24 @@ public class ModelService {
     public AiModel create(String modelName, String displayName,
                           Double promptPricePerM, Double completionPricePerM,
                           String currency, Boolean enabled) {
+        return create(modelName, displayName, promptPricePerM, completionPricePerM,
+                currency, enabled, null, null, null, null);
+    }
+
+    /**
+     * 新建模型（含卡片配置字段，服务商卡片式 2026-12-23）。
+     *
+     * @param contextLength    上下文长度（空=未探测）
+     * @param maxOutputTokens  最大输出（空=未探测）
+     * @param inputTypes       输入类型（text / text,image）
+     * @param reasoningLevel   推理档位（空=关）
+     * @return 已持久化实体
+     */
+    public AiModel create(String modelName, String displayName,
+                          Double promptPricePerM, Double completionPricePerM,
+                          String currency, Boolean enabled,
+                          Integer contextLength, Integer maxOutputTokens,
+                          String inputTypes, String reasoningLevel) {
         String name = modelName == null ? null : modelName.trim();
         if (name == null || name.isEmpty()) {
             throw new IllegalArgumentException("模型名必填");
@@ -77,6 +95,10 @@ public class ModelService {
         m.setCompletionPricePerM(completionPricePerM);
         m.setCurrency(normalizeCurrency(currency));
         m.setEnabled(enabled != null && enabled);
+        m.setContextLength(contextLength != null && contextLength > 0 ? contextLength : null);
+        m.setMaxOutputTokens(maxOutputTokens != null && maxOutputTokens > 0 ? maxOutputTokens : null);
+        m.setInputTypes(inputTypes == null || inputTypes.isBlank() ? null : inputTypes.trim());
+        m.setReasoningLevel(reasoningLevel == null || reasoningLevel.isBlank() ? null : reasoningLevel.trim().toLowerCase());
         m.save();
         return m;
     }
@@ -108,6 +130,53 @@ public class ModelService {
         }
         if (contextLength != null) {
             m.setContextLength(contextLength > 0 ? contextLength : null);
+        }
+        if (enabled != null) {
+            m.setEnabled(enabled);
+        }
+        m.save();
+        return m;
+    }
+
+    /**
+     * 更新模型（含卡片配置字段，服务商卡片式 2026-12-23）。
+     * <p>
+     * 语义：{@code null} = 不改。maxOutputTokens / inputTypes / reasoningLevel
+     * 传空串 = 清空；contextLength 传 null = 不改（与旧语义一致）。
+     *
+     * @return 更新后的实体；id 不存在返回 null
+     */
+    public AiModel update(Long id, String displayName,
+                          Double promptPricePerM, Double completionPricePerM,
+                          String currency, Integer contextLength, Boolean enabled,
+                          Integer maxOutputTokens, String inputTypes, String reasoningLevel) {
+        AiModel m = AiModel.findById(id);
+        if (m == null) {
+            return null;
+        }
+        if (displayName != null) {
+            m.setDisplayName(displayName.isBlank() ? null : displayName.trim());
+        }
+        if (promptPricePerM != null) {
+            m.setPromptPricePerM(promptPricePerM);
+        }
+        if (completionPricePerM != null) {
+            m.setCompletionPricePerM(completionPricePerM);
+        }
+        if (currency != null) {
+            m.setCurrency(normalizeCurrency(currency));
+        }
+        if (contextLength != null) {
+            m.setContextLength(contextLength > 0 ? contextLength : null);
+        }
+        if (maxOutputTokens != null) {
+            m.setMaxOutputTokens(maxOutputTokens > 0 ? maxOutputTokens : null);
+        }
+        if (inputTypes != null) {
+            m.setInputTypes(inputTypes.isBlank() ? null : inputTypes.trim());
+        }
+        if (reasoningLevel != null) {
+            m.setReasoningLevel(reasoningLevel.isBlank() ? null : reasoningLevel.trim().toLowerCase());
         }
         if (enabled != null) {
             m.setEnabled(enabled);
@@ -165,6 +234,143 @@ public class ModelService {
         } catch (Exception e) {
             log.warn("[model] 删除失败 id={}: {}", id, e.getMessage());
             return false;
+        }
+    }
+
+    /**
+     * 一键自动创建：汇总所有 GPU 后端已登记 / 探测到的模型，批量注册进 ai_models。
+     * <p>
+     * 汇总口径（与按模型路由的 {@code BackendPool.supportsModel} 一致）：
+     * <ol>
+     *   <li>每个后端的 {@code models_json} 清单（「获取模型列表」/健康检查探测回填的结果）；</li>
+     *   <li>清单为空的后端回退 {@code default_model}（主模型）。</li>
+     * </ol>
+     * 新建记录默认<b>未定价</b>（两个单价 null，费用按 0 记）、<b>启用</b>，
+     * 用户随后只需逐条改定价，不必一个个手填。上下文长度取贡献后端已回填的值
+     * （{@code context_length}），没有则留空。
+     * <p>
+     * <b>幂等</b>：model_name 已存在（大小写不敏感）一律跳过、不覆盖——用户手工
+     * 改过的定价 / 展示名不会被本操作冲掉。重复执行结果一致。
+     *
+     * @return 汇总结果（created / skipped 数量与名单）
+     */
+    public AutoCreateResult autoCreateDiscovered() {
+        List<String> created = new java.util.ArrayList<>();
+        List<String> skipped = new java.util.ArrayList<>();
+        // 已有模型（小写 → 实体），做大小写不敏感的存在性判断
+        java.util.Map<String, AiModel> existing = new java.util.HashMap<>();
+        for (AiModel m : AiModel.all()) {
+            if (m.getModelName() != null) {
+                existing.put(m.getModelName().trim().toLowerCase(), m);
+            }
+        }
+        for (com.weacsoft.aiApiCenter.app.model.BackendPool pool
+                : com.weacsoft.aiApiCenter.app.model.BackendPool.all()) {
+            List<String> names = ModelNameList.parse(pool.getModelsJson());
+            if (names.isEmpty() && pool.getDefaultModel() != null && !pool.getDefaultModel().isBlank()) {
+                names = List.of(pool.getDefaultModel().trim());
+            }
+            for (String name : names) {
+                if (name == null || name.isBlank()) {
+                    continue;
+                }
+                String trimmed = name.trim();
+                if (existing.containsKey(trimmed.toLowerCase())) {
+                    if (!skipped.contains(trimmed)) {
+                        skipped.add(trimmed);
+                    }
+                    continue;
+                }
+                AiModel m = new AiModel();
+                m.setModelName(trimmed);
+                m.setPromptPricePerM(null);
+                m.setCompletionPricePerM(null);
+                m.setCurrency(AiModel.CURRENCY_CNY);
+                m.setEnabled(true);
+                if (pool.getContextLength() != null && pool.getContextLength() > 0) {
+                    m.setContextLength(pool.getContextLength());
+                }
+                m.save();
+                existing.put(trimmed.toLowerCase(), m);
+                created.add(trimmed);
+                log.info("[model] 自动创建: name={}, fromBackend={}", trimmed, pool.getBackendId());
+            }
+        }
+        log.info("[model] 一键自动创建完成: created={}, skipped={}", created.size(), skipped.size());
+        return new AutoCreateResult(created, skipped);
+    }
+
+    /**
+     * 更新服务商卡片「模型展开配置」的展示 / 能力字段（定价字段不在这里，仍走
+     * {@link #update}：卡片页不碰价格，价格统一在模型管理页改）。
+     * <p>
+     * 仅更新传入的非 null 字段；{@code modelName} 只读（唯一键）。
+     *
+     * @return 更新后的实体；id 不存在返回 null
+     */
+    public AiModel updateCardConfig(Long id, String displayName, Integer contextLength,
+                                    Integer maxOutputTokens, String inputTypes, String reasoningLevel) {
+        return updateCardConfig(id, displayName, contextLength, maxOutputTokens, inputTypes, reasoningLevel, null);
+    }
+
+    /**
+     * 更新服务商卡片「模型展开配置」（含模型名同步，2026-12-23）。
+     * <p>
+     * {@code modelName} 传非空值时同步改名（唯一键校验：与其他模型重名则抛
+     * {@link IllegalArgumentException}，控制器转 400）。
+     *
+     * @return 更新后的实体；id 不存在返回 null
+     */
+    public AiModel updateCardConfig(Long id, String displayName, Integer contextLength,
+                                    Integer maxOutputTokens, String inputTypes, String reasoningLevel,
+                                    String modelName) {
+        AiModel m = AiModel.findById(id);
+        if (m == null) {
+            return null;
+        }
+        if (modelName != null) {
+            String name = modelName.trim();
+            if (name.isEmpty()) {
+                throw new IllegalArgumentException("模型名必填");
+            }
+            AiModel other = AiModel.findByModelName(name);
+            if (other != null && !other.getId().equals(id)) {
+                throw new IllegalArgumentException("模型已存在：" + name);
+            }
+            m.setModelName(name);
+        }
+        if (displayName != null) {
+            m.setDisplayName(displayName.isBlank() ? null : displayName.trim());
+        }
+        if (contextLength != null) {
+            m.setContextLength(contextLength > 0 ? contextLength : null);
+        }
+        if (maxOutputTokens != null) {
+            m.setMaxOutputTokens(maxOutputTokens > 0 ? maxOutputTokens : null);
+        }
+        if (inputTypes != null) {
+            m.setInputTypes(inputTypes.isBlank() ? null : inputTypes.trim());
+        }
+        if (reasoningLevel != null) {
+            m.setReasoningLevel(reasoningLevel.isBlank() ? null : reasoningLevel.trim().toLowerCase());
+        }
+        m.save();
+        return m;
+    }
+
+    /**
+     * 一键自动创建结果。
+     *
+     * @param created 本次新建的模型名（按汇总顺序）
+     * @param skipped 已存在而跳过的模型名（去重）
+     */
+    public record AutoCreateResult(List<String> created, List<String> skipped) {
+        public int createdCount() {
+            return created.size();
+        }
+
+        public int skippedCount() {
+            return skipped.size();
         }
     }
 

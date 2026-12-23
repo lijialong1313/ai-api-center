@@ -24,6 +24,9 @@ public class BackendPool extends BaseModel<BackendPool, Long> {
     public static final String HEALTH_HEALTHY = "HEALTHY";
     public static final String HEALTH_UNHEALTHY = "UNHEALTHY";
 
+    /** 协议缺省值：OpenAI Chat Completions（网关当前唯一实现的协议） */
+    public static final String PROTOCOL_OPENAI_CHAT = "OpenAI Chat Completions";
+
     @Primary
     @Column(name = "id")
     private Long id;
@@ -114,6 +117,15 @@ public class BackendPool extends BaseModel<BackendPool, Long> {
      */
     @Column(name = "consecutive_failures")
     private Integer consecutiveFailures;
+
+    /**
+     * 协议 / 连接方式（服务商卡片式界面，2026-12-23）。
+     * <p>
+     * 当前仅 {@code OpenAI Chat Completions}（与参考截图一致）；网关实际只实现该协议，
+     * 其余取值仅为界面可配、转发行为不变。空值按 {@link #PROTOCOL_OPENAI_CHAT} 处理。
+     */
+    @Column(name = "protocol")
+    private String protocol;
 
     @Column(name = "created_at", fill = TimestampFill.CreatedTimeStringFill.class)
     private String createdAt;
@@ -259,6 +271,11 @@ public class BackendPool extends BaseModel<BackendPool, Long> {
         return (authHeader == null || authHeader.isBlank()) ? "Authorization" : authHeader.trim();
     }
 
+    /** 协议 / 连接方式（空回退 OpenAI Chat Completions） */
+    public String resolvedProtocol() {
+        return (protocol == null || protocol.isBlank()) ? PROTOCOL_OPENAI_CHAT : protocol.trim();
+    }
+
     /** 是否有上游 Key */
     public boolean hasApiKey() {
         return apiKey != null && !apiKey.isBlank();
@@ -279,6 +296,9 @@ public class BackendPool extends BaseModel<BackendPool, Long> {
         }
         return k.substring(0, 6) + "****" + k.substring(k.length() - 4);
     }
+
+    public String getProtocol() { return protocol; }
+    public void setProtocol(String protocol) { this.protocol = protocol; }
 
     public String getLastHealthStatus() { return lastHealthStatus; }
     public void setLastHealthStatus(String lastHealthStatus) { this.lastHealthStatus = lastHealthStatus; }

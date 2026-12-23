@@ -59,6 +59,32 @@ public class AiModel extends BaseModel<AiModel, Long> {
     @Column(name = "context_length")
     private Integer contextLength;
 
+    /**
+     * 最大输出 token（服务商卡片式界面「最大输出」，2026-12-23）。
+     * <p>
+     * 当前仅登记展示用：网关转发 vLLM 时不覆写该值（vLLM 自身有默认上限）。null=未设置。
+     */
+    @Column(name = "max_output_tokens")
+    private Integer maxOutputTokens;
+
+    /**
+     * 输入类型（服务商卡片式界面「输入」，2026-12-23）。
+     * <p>
+     * 逗号分隔集合：{@code text} / {@code text,image}（截图「文字 / 图片」）。
+     * 空值按 {@code text} 处理。当前仅登记展示用。
+     */
+    @Column(name = "input_types")
+    private String inputTypes;
+
+    /**
+     * 推理档位（服务商卡片式界面「推理」开关+档位，2026-12-23）。
+     * <p>
+     * 取值：off / minimal / low / medium / high / xhigh / max；空值按 off 处理。
+     * 当前仅登记展示用：网关不向 vLLM 注入 reasoning 参数。
+     */
+    @Column(name = "reasoning_level")
+    private String reasoningLevel;
+
     /** 是否参与调度与计费 */
     @Column(name = "enabled")
     private Boolean enabled;
@@ -174,6 +200,15 @@ public class AiModel extends BaseModel<AiModel, Long> {
 
     public Integer getContextLength() { return contextLength; }
     public void setContextLength(Integer contextLength) { this.contextLength = contextLength; }
+
+    public Integer getMaxOutputTokens() { return maxOutputTokens; }
+    public void setMaxOutputTokens(Integer maxOutputTokens) { this.maxOutputTokens = maxOutputTokens; }
+
+    public String getInputTypes() { return inputTypes; }
+    public void setInputTypes(String inputTypes) { this.inputTypes = inputTypes; }
+
+    public String getReasoningLevel() { return reasoningLevel; }
+    public void setReasoningLevel(String reasoningLevel) { this.reasoningLevel = reasoningLevel; }
 
     public Boolean getEnabled() { return enabled; }
     public void setEnabled(Boolean enabled) { this.enabled = enabled; }

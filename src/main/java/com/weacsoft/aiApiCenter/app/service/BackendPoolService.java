@@ -95,6 +95,18 @@ public class BackendPoolService {
     public BackendPool create(String backendId, String name, String baseUrl,
                               Integer capacity, String healthPath,
                               String apiKey, String defaultModel, Integer minLevel) {
+        return create(backendId, name, baseUrl, capacity, healthPath, apiKey, defaultModel, minLevel, null);
+    }
+
+    /**
+     * 新建后端（含协议字段，服务商卡片式 2026-12-23）。
+     *
+     * @param protocol 协议 / 连接方式（空回退 OpenAI Chat Completions）
+     * @return 已持久化的实体
+     */
+    public BackendPool create(String backendId, String name, String baseUrl,
+                              Integer capacity, String healthPath,
+                              String apiKey, String defaultModel, Integer minLevel, String protocol) {
         String resolvedId = (backendId == null || backendId.isBlank())
                 ? "gpu-" + UUID.randomUUID().toString().substring(0, 8)
                 : backendId.trim();
@@ -130,6 +142,7 @@ public class BackendPoolService {
         pool.setApiKey(apiKey == null || apiKey.isBlank() ? null : apiKey.trim());
         pool.setDefaultModel(defaultModel == null || defaultModel.isBlank() ? null : defaultModel.trim());
         pool.setMinLevel(minLevel == null ? 0 : Math.max(0, minLevel));
+        pool.setProtocol(protocol == null || protocol.isBlank() ? null : protocol.trim());
         pool.setLastHealthStatus(BackendPool.HEALTH_UNKNOWN);
         pool.setCreatedAt(TimestampFill.nowString());
         pool.setUpdatedAt(TimestampFill.nowString());
@@ -160,11 +173,162 @@ public class BackendPoolService {
         revived.setApiKey(apiKey == null || apiKey.isBlank() ? null : apiKey.trim());
         revived.setDefaultModel(defaultModel == null || defaultModel.isBlank() ? null : defaultModel.trim());
         revived.setMinLevel(minLevel == null ? 0 : Math.max(0, minLevel));
+        revived.setProtocol(null);
         revived.setLastHealthStatus(BackendPool.HEALTH_UNKNOWN);
         revived.setUpdatedAt(TimestampFill.nowString());
         BackendPool saved = revived.save();
         configCache.invalidateWeights();
         return saved;
+    }
+
+    /**
+     * 「获取模型列表」弹窗专用：探测上游 {@code /v1/models} 并<b>原样返回候选清单</b>，
+     * 不回填、不吞错（回填由用户勾选确认后走 {@link #updateBackendModels} 完成）。
+     * <p>
+     * 与 {@link #discoverForAdmin(BackendPool)} 的区别：后者成功即直接覆盖
+     * {@code models_json}（一键回填语义）；本方法只读，供弹窗展示候选 + 标注「已在列表」。
+     */
+    public DiscoveryResult fetchModelsForPreview(BackendPool pool) {
+        try {
+            return fetchModels(pool);
+        } catch (Exception e) {
+            return DiscoveryResult.failure("模型发现异常：" + e.getClass().getSimpleName()
+                    + ": " + e.getMessage());
+        }
+    }
+
+    /**
+     * 把用户勾选的模型并入该后端的模型清单（保留既有条目，追加新条目，去重保序）。
+     * <p>
+     * 弹窗「更新列表」语义：已存在的模型不动，新勾选的追加。
+     *
+     * @param id        后端主键
+     * @param additions 新勾选的模型名（分隔串或列表）
+     * @return 更新后的实体；id 不存在返回 null
+     */
+    public BackendPool updateBackendModels(Long id, List<String> additions) {
+        BackendPool pool = BackendPool.findById(id);
+        if (pool == null) {
+            return null;
+        }
+        List<String> merged = new java.util.ArrayList<>(ModelNameList.parse(pool.getModelsJson()));
+        if (additions != null) {
+            for (String a : additions) {
+                if (a == null || a.isBlank()) {
+                    continue;
+                }
+                String t = a.trim();
+                boolean exists = merged.stream().anyMatch(m -> m != null && m.equalsIgnoreCase(t));
+                if (!exists) {
+                    merged.add(t);
+                }
+            }
+        }
+        pool.setModelsJson(ModelNameList.toJson(merged));
+        pool.setUpdatedAt(TimestampFill.nowString());
+        BackendPool saved = pool.save();
+        configCache.invalidateWeights();
+        log.info("[backend] 模型清单更新: id={}, models={}", id, merged);
+        return saved;
+    }
+
+    /**
+     * 从该服务商的模型清单移除一个模型（卡片「移除」按钮，2026-12-23）。
+     * <p>
+     * 只改该服务商的 models_json 清单；已注册的 {@link com.weacsoft.aiApiCenter.app.model.AiModel}
+     * 记录（定价/开关）不受影响——移除只是不再从这台 vLLM 调用它。
+     *
+     * @param id        后端主键
+     * @param modelName 要移除的模型名（大小写不敏感）
+     * @return 更新后的实体；id 不存在返回 null；模型不在清单也返回实体（幂等）
+     */
+    public BackendPool removeBackendModel(Long id, String modelName) {
+        BackendPool pool = BackendPool.findById(id);
+        if (pool == null) {
+            return null;
+        }
+        if (modelName == null || modelName.isBlank()) {
+            return pool;
+        }
+        String target = modelName.trim();
+        List<String> kept = new java.util.ArrayList<>();
+        for (String m : ModelNameList.parse(pool.getModelsJson())) {
+            if (m != null && m.equalsIgnoreCase(target)) {
+                continue;
+            }
+            kept.add(m);
+        }
+        pool.setModelsJson(ModelNameList.toJson(kept));
+        pool.setUpdatedAt(TimestampFill.nowString());
+        BackendPool saved = pool.save();
+        configCache.invalidateWeights();
+        log.info("[backend] 模型移除: id={}, model={}, 剩余={}", id, target, kept);
+        return saved;
+    }
+
+    /**
+     * 「测试模型」：向该后端发一次最小 chat 补全（{@code max_tokens=1}）验证模型可用。
+     * <p>
+     * 带上游 Key 鉴权；10 秒超时。结果如实返回（不写库），供卡片页就地提示。
+     *
+     * @param pool      目标后端
+     * @param modelName 模型名（请求体 model 字段）
+     * @return 测试结果；模型名为空返回失败
+     */
+    public ModelTestResult testModel(BackendPool pool, String modelName) {
+        if (modelName == null || modelName.isBlank()) {
+            return new ModelTestResult(false, "模型名必填", 0);
+        }
+        String base = normalizeBaseUrl(pool.getBaseUrl());
+        if (base == null || base.isBlank()) {
+            return new ModelTestResult(false, "base_url 为空", 0);
+        }
+        long start = System.currentTimeMillis();
+        RestClient client = RestClient.builder()
+                .baseUrl(base)
+                .requestFactory(testRequestFactory())
+                .build();
+        // 手拼最小请求体（messages 固定一句 ping），避免引入额外 DTO；模型名转义防注入
+        String payload = "{\"model\":\"" + modelName.trim().replace("\"", "\\\"")
+                + "\",\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}],\"max_tokens\":1,\"stream\":false}";
+        try {
+            org.springframework.http.ResponseEntity<String> resp = client.post().uri("/v1/chat/completions")
+                    .headers(h -> {
+                        h.setContentType(org.springframework.http.MediaType.APPLICATION_JSON);
+                        if (pool.hasApiKey()) {
+                            h.set(pool.resolvedAuthHeader(), "Bearer " + pool.getApiKey());
+                        }
+                    })
+                    .body(payload)
+                    .retrieve()
+                    .toEntity(String.class);
+            long ms = System.currentTimeMillis() - start;
+            int status = resp.getStatusCode().value();
+            if (status >= 200 && status < 300) {
+                return new ModelTestResult(true, "模型可用（HTTP " + status + "，" + ms + " ms）", status);
+            }
+            return new ModelTestResult(false, "上游返回 " + status, status);
+        } catch (org.springframework.web.client.HttpStatusCodeException e) {
+            int code = e.getStatusCode() != null ? e.getStatusCode().value() : 0;
+            String detail = e.getResponseBodyAsString();
+            if (detail != null && detail.length() > 200) {
+                detail = detail.substring(0, 200) + "…";
+            }
+            return new ModelTestResult(false, "上游返回 " + code
+                    + (detail == null || detail.isBlank() ? "" : "：" + detail), code);
+        } catch (org.springframework.web.client.RestClientException e) {
+            return new ModelTestResult(false, "请求异常：" + e.getClass().getSimpleName()
+                    + ": " + e.getMessage(), 0);
+        }
+    }
+
+    /** 测试模型的请求工厂：10 秒超时（chat 补全比健康探测稍慢） */
+    private org.springframework.http.client.ClientHttpRequestFactory testRequestFactory() {
+        org.springframework.http.client.SimpleClientHttpRequestFactory factory =
+                new org.springframework.http.client.SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(5000);
+        factory.setReadTimeout(10000);
+        return factory;
     }
 
     public List<BackendPool> list() {
@@ -238,6 +402,19 @@ public class BackendPoolService {
                               Boolean enabled, String healthPath,
                               String apiKey, String defaultModel, Integer minLevel,
                               List<String> models) {
+        return update(id, name, baseUrl, capacity, enabled, healthPath, apiKey, defaultModel, minLevel, models, null);
+    }
+
+    /**
+     * 修改后端（含协议字段，服务商卡片式 2026-12-23）。
+     *
+     * @param protocol 协议 / 连接方式，null=不改，空串=清空（回退默认 OpenAI Chat Completions）
+     * @return 更新后的实体
+     */
+    public BackendPool update(Long id, String name, String baseUrl, Integer capacity,
+                              Boolean enabled, String healthPath,
+                              String apiKey, String defaultModel, Integer minLevel,
+                              List<String> models, String protocol) {
         BackendPool pool = BackendPool.findById(id);
         if (pool == null) {
             return null;
@@ -269,6 +446,9 @@ public class BackendPoolService {
         }
         if (models != null) {
             pool.setModelsJson(ModelNameList.toJson(models));
+        }
+        if (protocol != null) {
+            pool.setProtocol(protocol.isBlank() ? null : protocol.trim());
         }
         pool.setUpdatedAt(TimestampFill.nowString());
         BackendPool saved = pool.save();
@@ -554,5 +734,15 @@ public class BackendPoolService {
         public static DiscoveryResult failure(int httpStatus, String detail) {
             return new DiscoveryResult(false, List.of(), null, detail, httpStatus);
         }
+    }
+
+    /**
+     * 模型测试结果（「测试模型」按钮用）。
+     *
+     * @param ok     是否可用
+     * @param detail 结果说明（含耗时或错误原因）
+     * @param status 上游 HTTP 状态码（拿不到响应为 0）
+     */
+    public record ModelTestResult(boolean ok, String detail, int status) {
     }
 }

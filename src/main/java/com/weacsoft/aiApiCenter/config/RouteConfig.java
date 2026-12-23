@@ -137,6 +137,11 @@ public class RouteConfig {
                 // 见 backends.blade.java），测试与表单也兼容基址式（/admin/backends/discover-models + 表单 id）。
                 protectedAdmin.post("/backends/discover-models", adminController::discoverBackendModels);
                 protectedAdmin.post("/backends/discover-models/{id}", adminController::discoverBackendModels);
+                // 服务商卡片式（2026-12-23）：获取模型列表弹窗（只读候选）/ 更新清单 / 测试模型
+                protectedAdmin.post("/backends/fetch-models", adminController::fetchBackendModels);
+                protectedAdmin.post("/backends/update-models", adminController::updateBackendModels);
+                protectedAdmin.post("/backends/remove-model", adminController::removeBackendModel);
+                protectedAdmin.post("/backends/test-model", adminController::testBackendModel);
 
                 // 模型管理（定价 / 计费 / 用量）
                 protectedAdmin.get("/models", adminController::models);
@@ -144,6 +149,10 @@ public class RouteConfig {
                 protectedAdmin.post("/models/update", adminController::updateModel);
                 protectedAdmin.post("/models/toggle", adminController::toggleModel);
                 protectedAdmin.post("/models/delete", adminController::deleteModel);
+                // 一键自动创建全部探测到的模型（幂等）
+                protectedAdmin.post("/models/auto-create", adminController::autoCreateModels);
+                // 服务商卡片「模型展开配置」保存（显示名/上下文/最大输出/输入/推理）
+                protectedAdmin.post("/models/card-config", adminController::updateModelCardConfig);
 
                 // 访问申请审批（需求 2/5）
                 protectedAdmin.get("/requests", adminController::requests);

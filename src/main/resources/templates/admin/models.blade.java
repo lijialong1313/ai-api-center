@@ -25,6 +25,13 @@
             @if($totalCost > 0)
             <span class="md-chip md-chip--primary">7 天费用 ¥{{ sprintf('%.2f', $totalCost) }}</span>
             @endif
+            <form method="post" action="/admin/models/auto-create" id="autoCreateForm"
+                  onsubmit="return mdConfirm('自动汇总所有 GPU 后端探测到的模型并批量注册（默认未定价、启用；已存在的跳过）。确定继续？','一键自动创建').then(function(ok){ if(ok) document.getElementById('autoCreateForm').submit(); })">
+                <button type="submit" class="md-btn md-btn--tonal" id="autoCreateBtn">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
+                    自动创建全部探测模型
+                </button>
+            </form>
             <button type="button" class="md-btn" onclick="mdToggleDialog('createModelDialog')">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
                 添加模型
@@ -40,6 +47,9 @@
             <th>模型</th>
             <th>定价（每百万 token）</th>
             <th>上下文</th>
+            <th>最大输出</th>
+            <th>输入</th>
+            <th>推理</th>
             <th>7 天用量</th>
             <th>7 天费用</th>
             <th>状态</th>
@@ -48,7 +58,7 @@
         </thead>
         <tbody>
         @if(empty($models))
-        <tr><td colspan="7" style="text-align:center;padding:40px 0;color:var(--md-on-surface-variant)">
+        <tr><td colspan="10" style="text-align:center;padding:40px 0;color:var(--md-on-surface-variant)">
             暂无模型。点击「添加模型」注册第一个模型。
         </td></tr>
         @else
@@ -73,6 +83,27 @@
                 <span class="mono">{{ $m->getContextLength() }}</span>
                 @else
                 <span class="muted">—</span>
+                @endif
+            </td>
+            <td>
+                @if($m->getMaxOutputTokens() != null)
+                <span class="mono">{{ $m->getMaxOutputTokens() }}</span>
+                @else
+                <span class="muted">—</span>
+                @endif
+            </td>
+            <td>
+                @if($m->getInputTypes() != null && !$m->getInputTypes().isBlank())
+                <span class="md-chip md-chip--neutral">{{ $m->getInputTypes() }}</span>
+                @else
+                <span class="md-chip md-chip--neutral">text</span>
+                @endif
+            </td>
+            <td>
+                @if($m->getReasoningLevel() != null && !$m->getReasoningLevel().isBlank() && $m->getReasoningLevel() != 'off')
+                <span class="md-chip md-chip--warn">{{ $m->getReasoningLevel() }}</span>
+                @else
+                <span class="muted">关</span>
                 @endif
             </td>
             <td>
@@ -103,7 +134,7 @@
             </td>
             <td class="md-cell-actions">
                 <button type="button" class="md-btn md-btn--sm md-btn--tonal"
-                        onclick="mdOpenEditModel({{ $m->getId() }}, '{{ $m->getModelName() }}', '{{ $m->getDisplayName() ?: '' }}', {{ $m->getPromptPricePerM() !== null ? $m->getPromptPricePerM() : 'null' }}, {{ $m->getCompletionPricePerM() !== null ? $m->getCompletionPricePerM() : 'null' }}, '{{ $m->resolvedCurrency() }}', {{ $m->getContextLength() !== null ? $m->getContextLength() : 'null' }}, {{ $m->isEnabled() ? 'true' : 'false' }})">
+                        onclick="mdOpenEditModel({{ $m->getId() }}, '{{ $m->getModelName() }}', '{{ $m->getDisplayName() ?: '' }}', {{ $m->getPromptPricePerM() !== null ? $m->getPromptPricePerM() : 'null' }}, {{ $m->getCompletionPricePerM() !== null ? $m->getCompletionPricePerM() : 'null' }}, '{{ $m->resolvedCurrency() }}', {{ $m->getContextLength() !== null ? $m->getContextLength() : 'null' }}, {{ $m->getMaxOutputTokens() !== null ? $m->getMaxOutputTokens() : 'null' }}, '{{ $m->getInputTypes() ?: '' }}', '{{ $m->getReasoningLevel() ?: '' }}', {{ $m->isEnabled() ? 'true' : 'false' }})">
                     编辑
                 </button>
                 <button type="button" class="md-btn md-btn--sm md-btn--danger"
@@ -153,6 +184,27 @@
                 <div class="md-field">
                     <label class="md-label">上下文长度</label>
                     <input type="number" name="contextLength" class="md-input" step="1" min="0" placeholder="可空">
+                </div>
+                <div class="md-field">
+                    <label class="md-label">最大输出</label>
+                    <input type="number" name="maxOutputTokens" class="md-input" step="1" min="0" placeholder="可空">
+                </div>
+                <div class="md-field">
+                    <label class="md-label">输入类型</label>
+                    <input type="text" name="inputTypes" class="md-input" placeholder="text 或 text,image">
+                </div>
+                <div class="md-field">
+                    <label class="md-label">推理档位</label>
+                    <select name="reasoningLevel" class="md-select">
+                        <option value="">关</option>
+                        <option value="off">关（off）</option>
+                        <option value="minimal">极低（minimal）</option>
+                        <option value="low">低（low）</option>
+                        <option value="medium">中（medium）</option>
+                        <option value="high">高（high）</option>
+                        <option value="xhigh">超高（xhigh）</option>
+                        <option value="max">最大（max）</option>
+                    </select>
                 </div>
                 <div class="md-field md-field--full">
                     <label class="md-switch">
@@ -204,6 +256,27 @@
                     <label class="md-label">上下文长度</label>
                     <input type="number" name="contextLength" class="md-input" step="1" min="0" id="editContextLength">
                 </div>
+                <div class="md-field">
+                    <label class="md-label">最大输出</label>
+                    <input type="number" name="maxOutputTokens" class="md-input" step="1" min="0" id="editMaxOutput">
+                </div>
+                <div class="md-field">
+                    <label class="md-label">输入类型</label>
+                    <input type="text" name="inputTypes" class="md-input" id="editInputTypes" placeholder="text 或 text,image">
+                </div>
+                <div class="md-field">
+                    <label class="md-label">推理档位</label>
+                    <select name="reasoningLevel" class="md-select" id="editReasoningLevel">
+                        <option value="">关</option>
+                        <option value="off">关（off）</option>
+                        <option value="minimal">极低（minimal）</option>
+                        <option value="low">低（low）</option>
+                        <option value="medium">中（medium）</option>
+                        <option value="high">高（high）</option>
+                        <option value="xhigh">超高（xhigh）</option>
+                        <option value="max">最大（max）</option>
+                    </select>
+                </div>
                 <div class="md-field md-field--full">
                     <label class="md-switch">
                         <input type="checkbox" name="enabled" value="1" id="editEnabled">
@@ -221,7 +294,7 @@
 </div>
 
 <script>
-function mdOpenEditModel(id, name, displayName, promptPrice, completionPrice, currency, contextLength, enabled) {
+function mdOpenEditModel(id, name, displayName, promptPrice, completionPrice, currency, contextLength, maxOutput, inputTypes, reasoningLevel, enabled) {
     document.getElementById('editModelId').value = id;
     document.getElementById('editModelName').value = name;
     document.getElementById('editDisplayName').value = displayName || '';
@@ -229,6 +302,9 @@ function mdOpenEditModel(id, name, displayName, promptPrice, completionPrice, cu
     document.getElementById('editCompletionPrice').value = completionPrice !== null ? completionPrice : '';
     document.getElementById('editCurrency').value = currency || 'CNY';
     document.getElementById('editContextLength').value = contextLength !== null ? contextLength : '';
+    document.getElementById('editMaxOutput').value = maxOutput !== null ? maxOutput : '';
+    document.getElementById('editInputTypes').value = inputTypes || '';
+    document.getElementById('editReasoningLevel').value = reasoningLevel || '';
     document.getElementById('editEnabled').checked = enabled;
     mdToggleDialog('editModelDialog');
 }

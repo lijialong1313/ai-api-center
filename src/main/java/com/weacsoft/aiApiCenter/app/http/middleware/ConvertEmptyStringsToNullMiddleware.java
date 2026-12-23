@@ -9,7 +9,8 @@ import com.weacsoft.jaravel.vendor.springboot.annotation.MiddlewareAlias;
  * 就能可靠表达「用户填了值」，不用再叠一层 {@code isBlank()} 判断。
  * <p>
  * 例外（不做转换，保留空串语义）：{@code label}（Key 名称）、{@code apiKey} /
- * {@code defaultModel}（后端上游 Key / 主模型）。这三个字段界面上是「留空=清空」，
+ * {@code defaultModel} / {@code protocol}（后端上游 Key / 主模型 / 协议）。这些字段
+ * 界面上是「留空=清空 / 默认」，
  * 若被全局转成 null，服务层就分不清「没传（不改）」与「传了空串（清空）」，
  * 清空功能会静默失效。vendor 默认例外只有密码三项，这里显式追加。
  */
@@ -21,7 +22,7 @@ public class ConvertEmptyStringsToNullMiddleware
     @Override
     protected String[] except() {
         String[] base = super.except();
-        String[] extra = {"label", "apiKey", "defaultModel"};
+        String[] extra = {"label", "apiKey", "defaultModel", "protocol"};
         String[] merged = new String[base.length + extra.length];
         System.arraycopy(base, 0, merged, 0, base.length);
         System.arraycopy(extra, 0, merged, base.length, extra.length);

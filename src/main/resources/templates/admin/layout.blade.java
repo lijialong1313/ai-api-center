@@ -278,6 +278,38 @@
         .md-empty-title { font-size: 16px; font-weight: 600; }
         .md-empty-sub { font-size: 13px; color: var(--md-on-surface-variant); margin-top: 4px; }
 
+        /* ---------- 服务商卡片（2026-12-23 后端管理卡片式改版） ---------- */
+        .md-card-stack { display: flex; flex-direction: column; gap: 16px; }
+        .provider-card { padding: 18px 20px; }
+        .provider-card .md-card-header { margin-bottom: 10px; }
+        .provider-section-title {
+            display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600;
+            color: var(--md-on-surface-variant); margin: 0 0 8px;
+        }
+        .provider-rows {
+            background: var(--md-surface-container-high); border-radius: var(--md-radius-md);
+            padding: 6px 14px; display: flex; flex-direction: column;
+        }
+        .provider-row {
+            display: flex; align-items: center; gap: 12px; padding: 9px 0;
+            border-bottom: 1px solid rgba(26, 27, 32, 0.07);
+        }
+        .provider-row:last-child { border-bottom: none; }
+        .provider-label { flex: 0 0 96px; font-size: 13px; color: var(--md-on-surface-variant); }
+        .provider-saved { color: var(--md-success, #1e8e3e); font-size: 12.5px; white-space: nowrap; }
+        .provider-models {
+            background: var(--md-surface-container-high); border-radius: var(--md-radius-md);
+            padding: 4px 14px; display: flex; flex-direction: column;
+        }
+        .provider-model-row {
+            display: flex; align-items: center; gap: 8px; padding: 9px 0;
+            border-bottom: 1px solid rgba(26, 27, 32, 0.07); flex-wrap: wrap;
+        }
+        .provider-model-row:last-child { border-bottom: none; }
+        .provider-model-name { font-family: ui-monospace, SFMono-Regular, Consolas, "Courier New", monospace; font-size: 13px; font-weight: 600; }
+        .model-config { border-top: 1px dashed rgba(26, 27, 32, 0.15); padding: 12px 0 4px; }
+        .provider-footer { margin-top: 14px; }
+
         /* ---------- Toast ---------- */
         #mdToastHost {
             position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 200;
