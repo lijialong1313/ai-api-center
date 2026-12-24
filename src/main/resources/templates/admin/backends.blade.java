@@ -69,8 +69,8 @@
                 <label class="provider-label" for="backendApiKey-{{ $backend->getId() }}">API key</label>
                 <div style="display:flex;align-items:center;gap:8px;flex:1">
                     <div style="display:flex;align-items:center;gap:6px;flex:1">
-                        <input class="md-input" type="password" name="apiKey" id="backendApiKey-{{ $backend->getId() }}"
-                               placeholder="@if($backend->hasApiKey())已保存（留空保持不变）@else未设置，可填入@endif" autocomplete="new-password" style="flex:1" form="backendForm-{{ $backend->getId() }}">
+                    <input class="md-input" type="password" name="apiKey" id="backendApiKey-{{ $backend->getId() }}"
+                           placeholder="@if($backend->hasApiKey())已保存（留空保持不变，删除请用右侧按钮）@else未设置，可填入@endif" autocomplete="new-password" style="flex:1" form="backendForm-{{ $backend->getId() }}">
                         <button type="button" class="md-icon-btn md-icon-btn--sm" title="显示 / 隐藏" aria-label="显示或隐藏上游 API Key"
                                 onclick="mdToggleSecret('backendApiKey-{{ $backend->getId() }}', this)">
                             <svg class="md-eye-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg>
@@ -83,7 +83,9 @@
                             onclick="mdConfirm('删除上游 API Key 后将透传客户端 Key。确定删除？','删除 API key').then(function(ok){ if(ok) document.getElementById('backendClearKey-{{ $backend->getId() }}').submit(); })">删除</button>
                     <form method="post" action="/admin/backends/update" id="backendClearKey-{{ $backend->getId() }}" style="display:none">
                         <input type="hidden" name="id" value="{{ $backend->getId() }}">
-                        <input type="hidden" name="apiKey" value="">
+                        {{-- clearApiKey=1 触发控制器显式清空（apiKey 已不在 nullEmpty 例外里，
+                             留空会被转 null=不改；清空只能靠这个显式标记） --}}
+                        <input type="hidden" name="clearApiKey" value="1">
                     </form>
                     @endif
                 </div>
@@ -104,6 +106,9 @@
         </div>
         <div style="margin-top:8px">
             <button type="button" class="md-btn md-btn--tonal md-btn--sm" onclick="mdTestBackend({{ $backend->getId() }})">⚡ 测试</button>
+            <button type="button" class="md-btn md-btn--tonal md-btn--sm" onclick="mdSmokeTestBackend({{ $backend->getId() }})">🧪 冒烟测试</button>
+            {{-- 卡片四输入（名字/apiKey/接口地址/协议）关联 backendForm-<id>，改了必须点这个才保存 --}}
+            <button type="submit" class="md-btn md-btn--sm" form="backendForm-{{ $backend->getId() }}">保存连接</button>
         </div>
         {{-- 隐藏的统一保存表单：名字 / apiKey / 接口地址 / 协议 / 主模型 --}}
         <form method="post" action="/admin/backends/update" id="backendForm-{{ $backend->getId() }}">
@@ -117,7 +122,6 @@
             模型 <span class="md-chip md-chip--neutral">{{ count($models) }}</span>
             <span style="flex:1"></span>
             {{-- 「获取模型列表」弹窗探测上游清单并追加；discover-models 保留为等价入口（测试/脚本用） --}}
-            <form method="post" action="/admin/backends/discover-models/{{ $backend->getId() }}" style="display:inline" onsubmit="return false"></form>
             <button type="button" class="md-btn md-btn--sm" onclick="mdOpenFetchModels({{ $backend->getId() }}, this)">⟳ 获取模型列表</button>
             <span class="md-existing-models" data-existing="{{ $backend->getModelsJson() }}" hidden></span>
             <button type="button" class="md-btn md-btn--sm md-btn--tonal" onclick="mdAddModel({{ $backend->getId() }})">＋ 添加</button>
@@ -364,7 +368,7 @@
                                 <svg class="md-eye-off" viewBox="0 0 24 24" aria-hidden="true" style="display:none"><path d="M12 7c2.76 0 5 2.24 5 5 0 .65-.13 1.26-.36 1.83l2.92 2.92c1.51-1.26 2.7-2.89 3.43-4.75-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-3.98.7l2.16 2.16C10.74 7.13 11.35 7 12 7zM2 4.27l2.28 2.28.46.46C3.08 8.3 1.78 10.02 1 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84l.42.42L19.73 22 21 20.73 3.27 3 2 4.27zM7.53 9.8l1.55 1.55c-.05.21-.08.43-.08.65 0 1.66 1.34 3 3 3 .22 0 .44-.03.65-.08l1.55 1.55c-.67.33-1.41.53-2.2.53-2.76 0-5-2.24-5-5 0-.79.2-1.53.53-2.2zm4.31-.78l3.15 3.15.02-.16c0-1.66-1.34-3-3-3l-.17.01z"/></svg>
                             </button>
                         </div>
-                        <div class="md-hint">不修改请留空（留空提交=保持不变）；输入新值即覆盖；清空上游 Key 请删除该字段内容后提交（转发将透传客户端 Key）</div>
+                        <div class="md-hint">不修改请留空（留空提交=保持不变）；输入新值即覆盖；清空上游 Key 请点卡片上的「删除」按钮（转发将透传客户端 Key）</div>
                     </div>
                     <div class="md-field">
                         <label>主模型名</label>
@@ -549,6 +553,26 @@
         }).then(function (r) { return r.json(); }).then(function (j) {
             mdToast(j && j.message ? j.message : '测试失败');
         }).catch(function (err) { mdToast('测试失败：' + err); });
+    };
+
+    // 卡片「冒烟测试」：向所选模型发真实短提示并校验返回内容非空（与 ⚡ 测试并列，互不替代）。
+    // 模型名空时服务端回退主模型/清单第一个。超时 15~20 秒（上游真实推理可能慢）。
+    window.mdSmokeTestBackend = function (backendId) {
+        mdToast('冒烟测试中…');
+        var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+        var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 20000) : null;
+        fetch('/admin/backends/smoke-test', {
+            method: 'POST',
+            headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: 'id=' + encodeURIComponent(backendId) + '&model=',
+            signal: ctrl ? ctrl.signal : undefined
+        }).then(function (r) { return r.json(); }).then(function (j) {
+            if (timer) clearTimeout(timer);
+            mdToast(j && j.message ? j.message : '冒烟测试失败');
+        }).catch(function (err) {
+            if (timer) clearTimeout(timer);
+            mdToast('冒烟测试失败：' + (err && err.name === 'AbortError' ? '超时（20 秒）' : err));
+        });
     };
 
     // 模型行「测试模型」

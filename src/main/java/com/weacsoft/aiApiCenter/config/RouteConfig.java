@@ -142,6 +142,9 @@ public class RouteConfig {
                 protectedAdmin.post("/backends/update-models", adminController::updateBackendModels);
                 protectedAdmin.post("/backends/remove-model", adminController::removeBackendModel);
                 protectedAdmin.post("/backends/test-model", adminController::testBackendModel);
+                // 冒烟测试（用户 2026-12-24 需求）：向所选模型发真实短提示并校验返回内容非空，
+                // 与 /health 探活、只判 HTTP 2xx 的模型测试并列，互不替代。
+                protectedAdmin.post("/backends/smoke-test", adminController::smokeTestBackend);
 
                 // 模型管理（定价 / 计费 / 用量）
                 protectedAdmin.get("/models", adminController::models);

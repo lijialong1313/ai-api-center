@@ -349,6 +349,14 @@ public class AdminController {
         if (request.input("concurrency") != null && concurrency == null) {
             return ResponseBuilder.error(400, "concurrency 必须是整数");
         }
+        // 上游 API Key 语义（用户 2026-12-24 口径：留空字段一律视为「不修改」，
+        // 绝不能清空已存值）：apiKey 已不在 nullEmpty 中间件例外里，表单留空提交
+        // 会被全局转成 null＝不改，只有显式填新值才覆盖。清空 Key 必须走卡片上
+        // 的「删除 API key」按钮——该按钮提交隐藏字段 clearApiKey=1，控制器据此
+        // 显式传空串 ""（service 把空串当「清空」），而不是把留空当清空。
+        String apiKey = request.input("clearApiKey") != null
+                ? ""
+                : request.input("apiKey");
         backendPoolService.update(
                 id,
                 request.input("name"),
@@ -356,10 +364,7 @@ public class AdminController {
                 concurrency != null ? concurrency : capacity,
                 parseBool(request.input("enabled")),
                 request.input("healthPath"),
-                // 空串表示「清空」，null 表示「不改」。表单未提交该字段时 input() 返回 null，
-                // 所以「留空保持不变」这个交互靠它成立。nullEmpty 中间件对这两个字段
-                // 走例外（见 ConvertEmptyStringsToNullMiddleware），空串得以保留。
-                request.input("apiKey"),
+                apiKey,
                 request.input("defaultModel"),
                 minLevel,
                 // 模型清单不在本表单改（走「获取模型列表 / 移除」），null=不改
@@ -531,12 +536,64 @@ public class AdminController {
         if (pool == null) {
             return ResponseBuilder.error(404, "后端不存在");
         }
-        BackendPoolService.ModelTestResult r = backendPoolService.testModel(pool, request.input("model"));
+        // 卡片「⚡ 测试」按钮不传 model（空 model 必返「模型名必填」）。空时回退：
+        // 主模型 defaultModel → 清单第一个模型，再交给 testModel。
+        String model = request.input("model");
+        if (model == null || model.isBlank()) {
+            model = resolveTestModel(pool);
+        }
+        BackendPoolService.ModelTestResult r = backendPoolService.testModel(pool, model);
         java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
         out.put("success", r.ok());
         out.put("message", r.detail());
         out.put("status", r.status());
         return ResponseBuilder.json(out);
+    }
+
+    /**
+     * 冒烟测试：向所选模型发一句真实短提示并校验返回内容非空（用户 2026-12-24 需求）。
+     * 与 /health 探活、只判 HTTP 2xx 的模型测试并列，互不替代。提交格式：{@code id} + {@code model}。
+     * <p>
+     * 模型名空时回退主模型 / 清单第一个（与 {@link #testBackendModel} 一致）。
+     * 具体实现 {@code backendPoolService.smokeTest} 由超星集成工程师并行提供，
+     * 签名保证 {@code public BackendPoolService.ModelTestResult smokeTest(BackendPool pool, String modelName)}，
+     * 复用现有 {@code ModelTestResult(boolean ok, String detail, int status)}。
+     */
+    public Response smokeTestBackend(Request request) {
+        Long id = parseLong(request.input("id"));
+        if (id == null) {
+            return ResponseBuilder.error(400, "缺少 id");
+        }
+        BackendPool pool = backendPoolService.get(id);
+        if (pool == null) {
+            return ResponseBuilder.error(404, "后端不存在");
+        }
+        String model = request.input("model");
+        if (model == null || model.isBlank()) {
+            model = resolveTestModel(pool);
+        }
+        BackendPoolService.ModelTestResult r = backendPoolService.smokeTest(pool, model);
+        java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("success", r.ok());
+        out.put("message", r.detail());
+        out.put("status", r.status());
+        return ResponseBuilder.json(out);
+    }
+
+    /** 测试/冒烟未指定模型时的回退：主模型 defaultModel → 模型清单第一个 → null。 */
+    private static String resolveTestModel(BackendPool pool) {
+        String dm = pool.getDefaultModel();
+        if (dm != null && !dm.isBlank()) {
+            return dm.trim();
+        }
+        java.util.List<String> names = com.weacsoft.aiApiCenter.app.service.ModelNameList
+                .parse(pool.getModelsJson());
+        for (String n : names) {
+            if (n != null && !n.isBlank()) {
+                return n.trim();
+            }
+        }
+        return null;
     }
 
     // ==================== 模型管理（定价 / 计费 / 用量） ====================
