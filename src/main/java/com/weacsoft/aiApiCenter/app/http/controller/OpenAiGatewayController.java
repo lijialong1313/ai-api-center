@@ -576,12 +576,12 @@ public class OpenAiGatewayController {
                     // ---- 流失败：仅在客户端尚未收到任何字节且重试有余量时可重试 ----
                     if (wroteToClient) {
                         // 首字节已写出：客户端已收到部分内容，重试会造成重复内容。
-                        // 静默终止流（不抛异常）——适配层 StreamingServerResponse 会把
-                        // writeTo 抛出的 IOException 转成 servlet 错误、令连接异常终止，
-                        // 已 flush 的字节反而到不了客户端。正常返回让适配层 flush 收尾，
-                        // 客户端拿到已写出的部分流，流以异常终止（无 [DONE]）。
-                        log.warn("[gateway] 流首字节后失败，静默终止（不重试）: backend={} requestId={} reason={}",
+                        // 不抛异常也不静默截断：补发明确的 SSE 错误帧 + 带 finish_reason
+                        // 的结束块 + data: [DONE]，让客户端拿到明确失败原因，而不是
+                        // 报 "Stream ended without finish_reason"（上游断流或看门狗触发）。
+                        log.warn("[gateway] 流首字节后失败，补发 SSE 终止帧（不重试）: backend={} requestId={} reason={}",
                                 streamCurrentBackend.getBackendId(), requestId, streamFailure.getMessage());
+                        emitStreamTermination(outputStream, sseFinal, streamFailure.getMessage());
                         break;
                     }
                     if (streamRetries >= maxRetryAttempts) {
@@ -647,6 +647,54 @@ public class OpenAiGatewayController {
             streamResponse.header("X-Accel-Buffering", "no");
         }
         return response;
+    }
+
+    /**
+     * 首字节后流失败时补发 SSE 终止序列（2026-12-24 用户报 Stream ended without finish_reason）。
+     * <p>
+     * 上游断流或 {@link #STREAM_IDLE_TIMEOUT_SECONDS} 看门狗关闭上游流时，客户端已收到
+     * 半截 SSE；若直接正常返回，适配层 flush 后流无终结标记，客户端 SDK 报
+     * "Stream ended without finish_reason"。这里在客户端仍可写时依次补发：
+     * <ol>
+     *   <li>标准 OpenAI 错误帧 {@code data: {"error":{...}}}（明确失败原因）；</li>
+     *   <li>带 {@code finish_reason} 的结束块（满足 OpenAI 兼容客户端的流结束校验）；</li>
+     *   <li>{@code data: [DONE]} 协议终结标记。</li>
+     * </ol>
+     * 非 SSE 流仅尽力 flush；客户端已断开导致写失败时静默忽略。
+     * 保留「首字节后不重试」的既有设计，不改变槽位/日志释放路径。
+     */
+    private static void emitStreamTermination(java.io.OutputStream out, boolean sse, String failureMessage) {
+        try {
+            if (!sse) {
+                out.flush();
+                return;
+            }
+            String safeReason = failureMessage == null ? "上游流中断" : failureMessage;
+            if (safeReason.length() > 300) {
+                safeReason = safeReason.substring(0, 300) + "…";
+            }
+            ObjectNode error = MAPPER.createObjectNode();
+            ObjectNode errorBody = error.putObject("error");
+            errorBody.put("message", "上游流中断：" + safeReason);
+            errorBody.put("type", "server_error");
+            errorBody.put("code", "upstream_stream_interrupted");
+            ObjectNode endChunk = MAPPER.createObjectNode();
+            endChunk.put("id", "chatcmpl-stream-interrupted");
+            endChunk.put("object", "chat.completion.chunk");
+            ObjectNode choice = endChunk.putArray("choices").addObject();
+            choice.put("index", 0);
+            choice.putObject("delta");
+            // 用 stop 作为终止原因，让只校验 finish_reason 存在性的客户端能正常结束流；
+            // 明确的失败语义由前面的 error 帧承载。
+            choice.put("finish_reason", "stop");
+            String termination = "data: " + error.toString() + "\n\n"
+                    + "data: " + endChunk.toString() + "\n\n"
+                    + "data: [DONE]\n\n";
+            out.write(termination.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            out.flush();
+        } catch (Exception ignore) {
+            // 客户端已断开：写失败不影响槽位释放与记账的 finally 路径
+        }
     }
 
     // ==================== 失败重试辅助 ====================

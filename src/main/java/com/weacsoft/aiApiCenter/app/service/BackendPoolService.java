@@ -322,7 +322,9 @@ public class BackendPoolService {
             return new ModelTestResult(false, "上游返回 " + status, status);
         } catch (org.springframework.web.client.HttpStatusCodeException e) {
             int code = e.getStatusCode() != null ? e.getStatusCode().value() : 0;
-            String detail = e.getResponseBodyAsString();
+            String detail = e.getResponseBodyAsByteArray().length > 0
+                    ? new String(e.getResponseBodyAsByteArray(), java.nio.charset.StandardCharsets.UTF_8)
+                    : e.getResponseBodyAsString();
             if (detail != null && detail.length() > 200) {
                 detail = detail.substring(0, 200) + "…";
             }
@@ -341,6 +343,119 @@ public class BackendPoolService {
         factory.setConnectTimeout(5000);
         factory.setReadTimeout(10000);
         return factory;
+    }
+
+    /**
+     * 「冒烟测试」：向所选模型发一次真实短提示并校验返回内容非空（2026-12-24 用户口径）。
+     * <p>
+     * 与 {@link #testModel(BackendPool, String)}（仅判 HTTP 2xx）和
+     * {@link #probe(BackendPool)}（/health 探活）并列，构成三级连通性验证：
+     * 只返回 200 但响应体为空、choices 为空或 {@code choices[0].message.content}
+     * 为空/空白都不算通过，避免「200 空内容」假阳性。
+     * <p>
+     * 请求体用 Jackson {@code ObjectNode} 序列化（模型名含特殊字符也安全），
+     * 带上游 Key 鉴权，默认 20 秒读超时；结果如实返回、不写库，供卡片页就地提示。
+     *
+     * @param pool      目标后端
+     * @param modelName 模型名（请求体 model 字段）
+     * @return 冒烟结果；成功 detail 含真实回复摘要与耗时，失败给出明确原因
+     */
+    public ModelTestResult smokeTest(BackendPool pool, String modelName) {
+        return smokeTest(pool, modelName, 20_000);
+    }
+
+    /**
+     * 冒烟测试实现，允许显式指定读超时（便于回归测试用短超时验证超时分支）。
+     *
+     * @param readTimeoutMillis 读超时毫秒数（&lt;1 时按 20000 处理）
+     */
+    public ModelTestResult smokeTest(BackendPool pool, String modelName, int readTimeoutMillis) {
+        if (modelName == null || modelName.isBlank()) {
+            return new ModelTestResult(false, "模型名必填", 0);
+        }
+        String base = normalizeBaseUrl(pool.getBaseUrl());
+        if (base == null || base.isBlank()) {
+            return new ModelTestResult(false, "base_url 为空", 0);
+        }
+        long start = System.currentTimeMillis();
+        String payload;
+        try {
+            com.fasterxml.jackson.databind.node.ObjectNode node =
+                    new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode();
+            node.put("model", modelName.trim());
+            node.putArray("messages").addObject()
+                    .put("role", "user").put("content", "请只回复 OK");
+            node.put("max_tokens", 16);
+            node.put("stream", false);
+            payload = node.toString();
+        } catch (Exception e) {
+            return new ModelTestResult(false, "请求体构造失败：" + e.getMessage(), 0);
+        }
+        java.net.http.HttpClient client = java.net.http.HttpClient.newBuilder()
+                .connectTimeout(java.time.Duration.ofSeconds(5))
+                .build();
+        java.net.http.HttpRequest.Builder req = java.net.http.HttpRequest.newBuilder()
+                .uri(java.net.URI.create(base + "/v1/chat/completions"))
+                .timeout(java.time.Duration.ofMillis(readTimeoutMillis > 0 ? readTimeoutMillis : 20_000))
+                .header("Content-Type", "application/json")
+                .POST(java.net.http.HttpRequest.BodyPublishers.ofString(payload,
+                        java.nio.charset.StandardCharsets.UTF_8));
+        if (pool.hasApiKey()) {
+            req.header(pool.resolvedAuthHeader(), "Bearer " + pool.getApiKey());
+        }
+        try {
+            java.net.http.HttpResponse<String> resp = client.send(req.build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofString(java.nio.charset.StandardCharsets.UTF_8));
+            long ms = System.currentTimeMillis() - start;
+            int status = resp.statusCode();
+            String body = resp.body();
+            if (status < 200 || status >= 300) {
+                String err = body == null ? "" : body.trim();
+                if (err.length() > 200) {
+                    err = err.substring(0, 200) + "…";
+                }
+                return new ModelTestResult(false, "上游返回 " + status
+                        + (err.isEmpty() ? "" : "：" + err), status);
+            }
+            if (body == null || body.isBlank()) {
+                return new ModelTestResult(false,
+                        "上游返回 HTTP " + status + " 但响应体为空（" + ms + " ms）", status);
+            }
+            com.fasterxml.jackson.databind.JsonNode root;
+            try {
+                root = new com.fasterxml.jackson.databind.ObjectMapper().readTree(body);
+            } catch (Exception e) {
+                return new ModelTestResult(false,
+                        "上游返回非合法 JSON：" + e.getMessage() + "（" + ms + " ms）", status);
+            }
+            com.fasterxml.jackson.databind.JsonNode choices = root == null ? null : root.get("choices");
+            com.fasterxml.jackson.databind.JsonNode content = null;
+            if (choices != null && choices.isArray() && !choices.isEmpty()) {
+                com.fasterxml.jackson.databind.JsonNode message = choices.get(0).get("message");
+                if (message != null) {
+                    content = message.get("content");
+                }
+            }
+            String reply = (content == null || content.isNull() || !content.isTextual())
+                    ? null : content.asText();
+            if (reply == null || reply.isBlank()) {
+                return new ModelTestResult(false,
+                        "上游返回 HTTP " + status + " 但 choices[0].message.content 为空（"
+                                + ms + " ms）", status);
+            }
+            String summary = reply.trim().replaceAll("\\s+", " ");
+            if (summary.length() > 120) {
+                summary = summary.substring(0, 120) + "…";
+            }
+            return new ModelTestResult(true,
+                    "冒烟通过（HTTP " + status + "，" + ms + " ms，回复：" + summary + "）", status);
+        } catch (java.io.IOException e) {
+            return new ModelTestResult(false, "请求异常或超时：" + e.getClass().getSimpleName()
+                    + ": " + e.getMessage(), 0);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new ModelTestResult(false, "请求被中断", 0);
+        }
     }
 
     public List<BackendPool> list() {

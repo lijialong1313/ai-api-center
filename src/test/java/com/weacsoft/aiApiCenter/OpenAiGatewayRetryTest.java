@@ -293,7 +293,7 @@ class OpenAiGatewayRetryTest {
                 // sleep 200ms 足够网关完成首次 read+write+flush（本地回环毫秒级）。
                 try { Thread.sleep(200); } catch (InterruptedException ignored) { }
                 // accepted 关闭时因 setSoLinger(true,0) 发 RST：网关 read 抛 IOException，
-                // 但 wroteToClient 已为 true → 静默终止流，客户端拿到 chunk:0 无 [DONE]。
+                // 但 wroteToClient 已为 true → 补发 SSE 错误帧 + 结束块 + [DONE]（不重试）。
             } catch (IOException ignored) {
                 // 客户端可能已断开
             }
@@ -466,10 +466,13 @@ class OpenAiGatewayRetryTest {
                 VALID_STREAM_BODY);
 
         // 首字节已写出：失败不再重试，客户端收到已写出的部分流（chunk:0），
-        // 流以异常终止（无 [DONE]）。网关不向客户端伪造完整响应。
+        // 网关补发明确 SSE 错误帧 + 带 finish_reason 的结束块 + [DONE]，
+        // 避免客户端报 "Stream ended without finish_reason"。
         assertThat(response.statusCode()).as("响应头已发出，状态应为 200").isEqualTo(200);
         assertThat(response.body()).as("已写出的首块应到达客户端").contains("chunk\":0");
-        assertThat(response.body()).doesNotContain("[DONE]").as("不应包含完整流结尾");
+        assertThat(response.body()).as("应补发上游中断错误帧").contains("upstream_stream_interrupted");
+        assertThat(response.body()).as("应补发带 finish_reason 的结束块").contains("finish_reason");
+        assertThat(response.body()).as("应补发 [DONE] 终结标记").contains("[DONE]");
         assertThat(hitsA.get()).as("A 应被打 1 次").isEqualTo(1);
         assertThat(hitsB.get()).as("首字节后失败不重试，B 不应被调用").isEqualTo(0);
     }

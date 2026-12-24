@@ -122,7 +122,7 @@
             模型 <span class="md-chip md-chip--neutral">{{ count($models) }}</span>
             <span style="flex:1"></span>
             {{-- 「获取模型列表」弹窗探测上游清单并追加；discover-models 保留为等价入口（测试/脚本用） --}}
-            <button type="button" class="md-btn md-btn--sm" onclick="mdOpenFetchModels({{ $backend->getId() }}, this)">⟳ 获取模型列表</button>
+            <button type="button" class="md-btn md-btn--sm" data-discover-url="/admin/backends/discover-models/{{ $backend->getId() }}" onclick="mdOpenFetchModels({{ $backend->getId() }}, this)">⟳ 获取模型列表</button>
             <span class="md-existing-models" data-existing="{{ $backend->getModelsJson() }}" hidden></span>
             <button type="button" class="md-btn md-btn--sm md-btn--tonal" onclick="mdAddModel({{ $backend->getId() }})">＋ 添加</button>
         </div>
