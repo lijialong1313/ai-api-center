@@ -391,7 +391,12 @@ public class BackendPoolService {
         } catch (Exception e) {
             return new ModelTestResult(false, "请求体构造失败：" + e.getMessage(), 0);
         }
+        // 锁定 HTTP/1.1（与网关 OpenAiGatewayController 同源修复）：
+        // JDK HttpClient 默认 HTTP_2，对明文 http 会先发 Upgrade: h2c + HTTP2-Settings，
+        // vLLM 前置的 uvicorn/starlette 不响应 h2c 升级且在该形态下读不到请求体，
+        // 返回 400 {"loc":"body","msg":"Field required","input":"None"}。
         java.net.http.HttpClient client = java.net.http.HttpClient.newBuilder()
+                .version(java.net.http.HttpClient.Version.HTTP_1_1)
                 .connectTimeout(java.time.Duration.ofSeconds(5))
                 .build();
         java.net.http.HttpRequest.Builder req = java.net.http.HttpRequest.newBuilder()

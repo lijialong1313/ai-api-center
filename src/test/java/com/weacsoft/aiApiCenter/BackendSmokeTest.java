@@ -28,6 +28,8 @@ class BackendSmokeTest {
     private HttpServer upstream;
     private final AtomicReference<String> receivedBody = new AtomicReference<>();
     private final AtomicReference<String> receivedAuth = new AtomicReference<>();
+    private final AtomicReference<String> receivedUpgrade = new AtomicReference<>();
+    private final AtomicReference<String> receivedH2Settings = new AtomicReference<>();
 
     @BeforeEach
     void setUp() throws Exception {
@@ -48,12 +50,37 @@ class BackendSmokeTest {
         return pool;
     }
 
+    @Test
+    @DisplayName("h2c 复现基准：未锁 HTTP/1.1 的 JDK HttpClient 对明文 http 会发 Upgrade: h2c（证明修复方向）")
+    void unversionedClientOffersH2cUpgrade() throws Exception {
+        registerChatContext(200,
+                "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"OK\"}}]}", 0);
+
+        // 对照组：默认（HTTP_2）客户端，不锁版本——JDK 对明文 http 先试 h2c 升级
+        java.net.http.HttpClient defaultClient = java.net.http.HttpClient.newBuilder().build();
+        java.net.http.HttpRequest request = java.net.http.HttpRequest.newBuilder()
+                .uri(java.net.URI.create("http://127.0.0.1:"
+                        + upstream.getAddress().getPort() + "/v1/chat/completions"))
+                .header("Content-Type", "application/json")
+                .POST(java.net.http.HttpRequest.BodyPublishers.ofString(
+                        "{\"model\":\"x\",\"messages\":[]}", StandardCharsets.UTF_8))
+                .build();
+        defaultClient.send(request,
+                java.net.http.HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+
+        assertThat(receivedUpgrade.get())
+                .as("默认客户端应发出 h2c 升级探测（复现 uvicorn body=None 的根因路径）")
+                .isEqualTo("h2c");
+    }
+
     private void registerChatContext(int status, String responseBody, long delayMillis) {
         upstream.createContext("/v1/chat/completions", exchange -> {
             try (InputStream is = exchange.getRequestBody()) {
                 receivedBody.set(new String(is.readAllBytes(), StandardCharsets.UTF_8));
             }
             receivedAuth.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            receivedUpgrade.set(exchange.getRequestHeaders().getFirst("Upgrade"));
+            receivedH2Settings.set(exchange.getRequestHeaders().getFirst("HTTP2-Settings"));
             if (delayMillis > 0) {
                 try {
                     Thread.sleep(delayMillis);
@@ -144,6 +171,24 @@ class BackendSmokeTest {
         assertThat(result.ok()).isFalse();
         assertThat(result.status()).isEqualTo(0);
         assertThat(result.detail()).contains("请求异常或超时");
+    }
+
+    @Test
+    @DisplayName("smokeTest：请求必须纯 HTTP/1.1，不得携带 Upgrade: h2c / HTTP2-Settings（防 vLLM 收到 body=None）")
+    void smokeTestDoesNotOfferH2cUpgrade() {
+        registerChatContext(200,
+                "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"OK\"}}]}", 0);
+        BackendPoolService service = new BackendPoolService(null);
+
+        BackendPoolService.ModelTestResult result = service.smokeTest(pool(), "qwen-test");
+
+        assertThat(result.ok()).isTrue();
+        // h2c 升级探测头必须缺席：uvicorn 收到后会读不到请求体，返回 400 body Field required
+        assertThat(receivedUpgrade.get()).isNull();
+        assertThat(receivedH2Settings.get()).isNull();
+        // 请求体必须完整到达（Content-Length 形态，非 chunked 升级帧）
+        assertThat(receivedBody.get()).contains("\"model\":\"qwen-test\"");
+        assertThat(receivedBody.get()).contains("\"max_tokens\":16");
     }
 
     @Test
