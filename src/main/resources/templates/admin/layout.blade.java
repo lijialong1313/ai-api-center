@@ -117,6 +117,7 @@
         .md-content { padding: 24px 26px 48px; flex: 1; }
 
         /* ---------- 按钮 ---------- */
+        button { font-family: inherit; }
         .md-btn {
             display: inline-flex; align-items: center; justify-content: center; gap: 8px;
             height: 40px; padding: 0 22px; border-radius: var(--md-radius-full); border: none;
@@ -196,6 +197,28 @@
             left: 18px; width: 20px; height: 20px; background: var(--md-on-primary);
         }
         .md-switch input:focus-visible + .md-switch-track { box-shadow: 0 0 0 3px rgba(67, 85, 185, 0.25); }
+
+        /* ---------- 复选框芯片（文本/图片、推理等勾选项，MD3 filter chip 风格） ---------- */
+        .md-check-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+        .md-check-chip {
+            display: inline-flex; align-items: center; gap: 7px; height: 32px;
+            padding: 0 13px; border-radius: var(--md-radius-full);
+            border: 1px solid var(--md-outline-variant); background: var(--md-surface);
+            color: var(--md-on-surface-variant); font-size: 13px; font-weight: 500;
+            cursor: pointer; user-select: none; transition: background .15s, border-color .15s, color .15s;
+        }
+        .md-check-chip:hover { border-color: var(--md-primary); }
+        .md-check-chip input[type="checkbox"] {
+            width: 16px; height: 16px; margin: 0; accent-color: var(--md-primary);
+            cursor: pointer; flex: none;
+        }
+        .md-check-chip:has(input:checked) {
+            background: var(--md-primary-container); border-color: var(--md-primary);
+            color: var(--md-on-primary-container); font-weight: 600;
+        }
+        .md-check-chip input:focus-visible { outline: 2px solid var(--md-primary); outline-offset: 2px; }
+        .md-inline-add { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0 4px; }
+        .md-inline-add .md-input { flex: 1; min-width: 180px; height: 32px; padding: 0 12px; font-size: 13px; }
 
         /* ---------- 状态芯片 ---------- */
         .md-chip {

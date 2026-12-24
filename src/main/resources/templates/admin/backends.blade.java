@@ -12,6 +12,9 @@
 
 {{-- 服务商卡片式列表（2026-12-23 改版：表格改卡片，每个服务商一张卡） --}}
 @if($backendTotal > 0)
+<div class="md-backends-toolbar">
+    <button type="button" class="md-btn md-btn--tonal md-btn--sm" onclick="mdToggleDialog('createBackendDialog')">＋ 添加后端</button>
+</div>
 <div class="md-card-stack">
 @foreach($backends as $backend)
 @php($models = $modelNames[$backend->getId()] ?? [])
@@ -70,7 +73,7 @@
                 <div style="display:flex;align-items:center;gap:8px;flex:1">
                     <div style="display:flex;align-items:center;gap:6px;flex:1">
                     <input class="md-input" type="password" name="apiKey" id="backendApiKey-{{ $backend->getId() }}"
-                           placeholder="@if($backend->hasApiKey())已保存（留空保持不变，删除请用右侧按钮）@else未设置，可填入@endif" autocomplete="new-password" style="flex:1" form="backendForm-{{ $backend->getId() }}">
+                           placeholder="留空保持不变；删除请用右侧按钮" autocomplete="new-password" style="flex:1" form="backendForm-{{ $backend->getId() }}">
                         <button type="button" class="md-icon-btn md-icon-btn--sm" title="显示 / 隐藏" aria-label="显示或隐藏上游 API Key"
                                 onclick="mdToggleSecret('backendApiKey-{{ $backend->getId() }}', this)">
                             <svg class="md-eye-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg>
@@ -124,7 +127,11 @@
             {{-- 「获取模型列表」弹窗探测上游清单并追加；discover-models 保留为等价入口（测试/脚本用） --}}
             <button type="button" class="md-btn md-btn--sm" data-discover-url="/admin/backends/discover-models/{{ $backend->getId() }}" onclick="mdOpenFetchModels({{ $backend->getId() }}, this)">⟳ 获取模型列表</button>
             <span class="md-existing-models" data-existing="{{ $backend->getModelsJson() }}" hidden></span>
-            <button type="button" class="md-btn md-btn--sm md-btn--tonal" onclick="mdAddModel({{ $backend->getId() }})">＋ 添加</button>
+        </div>
+        <div class="md-inline-add">
+            <input class="md-input" type="text" id="addModelInput-{{ $backend->getId() }}" placeholder="模型 ID（多个用逗号分隔）"
+                   onkeydown="if(event.key==='Enter'){event.preventDefault();mdAddModel({{ $backend->getId() }}, this)}">
+            <button type="button" class="md-btn md-btn--tonal md-btn--sm" onclick="mdAddModel({{ $backend->getId() }}, this.previousElementSibling)">＋ 添加</button>
         </div>
         @if(empty($models))
         <div class="md-hint" style="padding:10px 0">该服务商还没有模型：点「获取模型列表」自动探测，或点「添加」手工填写。</div>
@@ -183,19 +190,19 @@
                         </div>
                         <div class="md-field">
                             <label>输入</label>
-                            <input class="md-input" type="text" name="inputTypes" value="{{ $m->getInputTypes() }}" placeholder="text 或 text,image">
+                            <div class="md-check-row md-card-input-types" data-types="{{ $m->getInputTypes() }}" onchange="mdSyncCardInputTypes(this)">
+                                <label class="md-check-chip"><input type="checkbox" value="text">文本</label>
+                                <label class="md-check-chip"><input type="checkbox" value="image">图片</label>
+                                <input type="hidden" name="inputTypes" value="{{ $m->getInputTypes() }}">
+                            </div>
                         </div>
                         <div class="md-field">
                             <label>推理</label>
-                            <select class="md-select" name="reasoningLevel">
-                                <option value="" @if(empty($m->getReasoningLevel()) || $m->getReasoningLevel() == 'off')selected@endif>关</option>
-                                <option value="minimal" @if($m->getReasoningLevel() == 'minimal')selected@endif>极低</option>
-                                <option value="low" @if($m->getReasoningLevel() == 'low')selected@endif>低</option>
-                                <option value="medium" @if($m->getReasoningLevel() == 'medium')selected@endif>中</option>
-                                <option value="high" @if($m->getReasoningLevel() == 'high')selected@endif>高</option>
-                                <option value="xhigh" @if($m->getReasoningLevel() == 'xhigh')selected@endif>超高</option>
-                                <option value="max" @if($m->getReasoningLevel() == 'max')selected@endif>最大</option>
-                            </select>
+                            <div class="md-check-row md-card-reasoning" data-reasoning="{{ $m->getReasoningLevel() }}" onchange="mdSyncCardReasoning(this)">
+                                <label class="md-check-chip"><input type="checkbox" class="md-reasoning-cb">推理</label>
+                                <span class="md-chip md-chip--warn" data-reasoning-level style="display:none"></span>
+                                <input type="hidden" name="reasoningLevel" value="{{ $m->getReasoningLevel() }}">
+                            </div>
                         </div>
                     </div>
                     <div class="md-dialog-actions" style="margin-top:8px">
@@ -210,22 +217,6 @@
             @endforeach
         </div>
         @endif
-        {{-- 高级（照参考图：重试策略，当前仅展示；网关行为不变） --}}
-        <div class="provider-section-title" style="margin-top:16px">高级</div>
-        <div class="provider-rows">
-            <div class="provider-row">
-                <span class="provider-label">重试</span>
-                <span class="md-chip md-chip--neutral">默认（临时错误自动换下一个可用后端重试）</span>
-            </div>
-            <div class="provider-row">
-                <span class="provider-label">最低 Key 等级</span>
-                <span class="md-chip md-chip--neutral">@if($backend->getMinLevel() > 0)≥ {{ $backend->getMinLevel() }}@else不限@endif</span>
-            </div>
-            <div class="provider-row">
-                <span class="provider-label">容量</span>
-                <span class="md-chip md-chip--neutral">{{ $backend->getCapacity() }}</span>
-            </div>
-        </div>
     </div>
     <div class="provider-footer">
         <form method="post" action="/admin/backends/delete" id="delBackendForm-{{ $backend->getId() }}">
@@ -245,60 +236,36 @@
     <div class="md-empty-title">还没有 GPU 后端</div>
     <div class="md-empty-sub">添加第一台 vLLM 推理后端，网关即可开始调度请求。</div>
     <div style="margin-top:16px">
-        <button type="button" class="md-btn" onclick="mdToggleDialog('createBackendDialog')">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
-            添加后端
-        </button>
+        <button type="button" class="md-btn md-btn--tonal" onclick="mdToggleDialog('createBackendDialog')">＋ 添加后端</button>
     </div>
 </div>
 @endif
 
-{{-- 新建对话框 --}}
+{{-- 新建对话框：对齐 127「自定义接口」表单（服务商 ID / 名字 / 接口地址 / 协议 / API key / 模型区） --}}
 <div class="md-dialog-overlay" id="createBackendDialog">
     <div class="md-dialog" role="dialog" aria-modal="true">
         <div class="md-dialog-title">添加后端</div>
-        <form method="post" action="/admin/backends">
+        <form method="post" action="/admin/backends" id="createBackendForm">
+            {{-- 后端默认容量 / 健康路径：不在表单展示，保持服务端默认行为 --}}
+            <input type="hidden" name="capacity" value="1">
+            <input type="hidden" name="healthPath" value="/health">
             <div class="md-dialog-body" style="margin-bottom:0">
                 <div class="md-field--grid">
                     <div class="md-field">
-                        <label>名称</label>
-                        <input class="md-input" type="text" name="name" placeholder="3090 双卡机" required>
-                    </div>
-                    <div class="md-field">
-                        <label>后端标识</label>
-                        <input class="md-input" type="text" name="backendId" placeholder="gpu-01">
+                        <label>服务商 ID</label>
+                        <input class="md-input" type="text" name="backendId" placeholder="留空自动生成 gpu-xxxxxxxx">
                         <div class="md-hint">留空自动生成 gpu-xxxxxxxx</div>
                     </div>
-                    <div class="md-field md-field--full">
-                        <label>vLLM 地址（OpenAI 兼容端点）</label>
-                        <input class="md-input" type="text" name="baseUrl" placeholder="http://10.0.0.8:8000" required>
-                        <div class="md-hint">例 http://10.0.0.8:8000</div>
-                    </div>
                     <div class="md-field">
-                        <label>容量</label>
-                        <input class="md-input" type="number" name="capacity" value="1" min="1" max="64">
-                        <div class="md-hint">最大在途槽位；单并发后端（max_num_seqs=1）填 1</div>
-                    </div>
-                    <div class="md-field">
-                        <label>健康路径</label>
-                        <input class="md-input" type="text" name="healthPath" value="/health">
-                    </div>
-                    <div class="md-field">
-                        <label>上游 API Key</label>
-                        <input class="md-input" type="password" name="apiKey" placeholder="vLLM 的 Key">
-                        <div class="md-hint">上游 vLLM API Key；留空透传客户端 Key</div>
-                    </div>
-                    <div class="md-field">
-                        <label>主模型名</label>
-                        <input class="md-input" type="text" name="defaultModel" placeholder="qwen3.8-27b-fast">
-                        <div class="md-hint">可选</div>
+                        <label>名字</label>
+                        <input class="md-input" type="text" name="name" placeholder="如 3090 双卡机" required>
                     </div>
                     <div class="md-field md-field--full">
-                        <label>最低 Key 等级</label>
-                        <input class="md-input" type="number" name="minLevel" value="0" min="0" max="99">
-                        <div class="md-hint">仅服务等级 ≥ 该值的 Key</div>
+                        <label>接口地址</label>
+                        <input class="md-input mono" type="text" name="baseUrl" placeholder="http://10.0.0.8:8000" required>
+                        <div class="md-hint">OpenAI 兼容端点，例 http://10.0.0.8:8000</div>
                     </div>
-                    <div class="md-field">
+                    <div class="md-field md-field--full">
                         <label>协议</label>
                         <select class="md-select" name="protocol">
                             <option value="">OpenAI Chat Completions</option>
@@ -309,15 +276,26 @@
                         <div class="md-hint">留空按 OpenAI Chat Completions</div>
                     </div>
                     <div class="md-field md-field--full">
-                        <label>模型清单（models_json）</label>
-                        <input class="md-input" type="text" name="models" placeholder='["qwen3.8-27b"]' value="">
-                        <div class="md-hint">该后端承载的模型名（JSON 数组）；可在添加后用「获取模型」自动发现并回填</div>
+                        <label>API key</label>
+                        <input class="md-input" type="password" name="apiKey" placeholder="vLLM 的 Key" autocomplete="new-password">
+                        <div class="md-hint">上游 vLLM API Key；留空透传客户端 Key</div>
+                    </div>
+                    <div class="md-field md-field--full">
+                        <label>模型区</label>
+                        <div class="md-inline-add">
+                            <input class="md-input" type="text" id="createBackendModelInput" placeholder="模型 ID（多个用逗号分隔）"
+                                   onkeydown="if(event.key==='Enter'){event.preventDefault();mdCreateBackendAddModel(this)}">
+                            <button type="button" class="md-btn md-btn--tonal md-btn--sm" onclick="mdCreateBackendAddModel(this.previousElementSibling)">＋ 添加</button>
+                        </div>
+                        <div class="md-check-row" id="createBackendModelChips" style="margin-top:4px"></div>
+                        <input type="hidden" name="models" id="createBackendModelsJson" value="">
+                        <div class="md-hint">模型 ID 可逗号分隔；创建后也可在服务商卡片模型区继续添加</div>
                     </div>
                 </div>
             </div>
             <div class="md-dialog-actions">
                 <button type="button" class="md-btn md-btn--text" onclick="mdToggleDialog('createBackendDialog')">取消</button>
-                <button type="submit" class="md-btn">添加</button>
+                <button type="submit" class="md-btn md-btn--tonal">＋ 添加后端</button>
             </div>
         </form>
     </div>
@@ -564,20 +542,100 @@
             .catch(function (err) { btn.disabled = false; mdToast('更新失败：' + (err && err.message ? err.message : err)); });
     };
 
-    // 卡片「添加」：手工填模型名（逗号/空格分隔），并入该服务商清单
-    window.mdAddModel = function (backendId) {
-        var name = window.prompt('输入模型名（多个用逗号或空格分隔）：', '');
-        if (name == null) return;
-        name = name.trim();
-        if (!name) { mdToast('模型名不能为空'); return; }
+    // 卡片「添加」：内联输入框（模型 ID，可逗号分隔）+ MD3 添加按钮
+    window.mdAddModel = function (backendId, input) {
+        var el = input || document.getElementById('addModelInput-' + backendId);
+        var name = el ? String(el.value || '').trim() : '';
+        if (!name) { mdToast('请输入模型 ID（多个用逗号分隔）'); if (el) el.focus(); return; }
         fetch('/admin/backends/update-models', {
             method: 'POST',
             headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
             body: 'id=' + encodeURIComponent(backendId) + '&models=' + encodeURIComponent(name)
         }).then(function (r) { return r.json(); }).then(function (j) {
-            if (j && j.success) { mdToast(j.message || '模型清单已更新'); location.reload(); }
+            if (j && j.success) { el.value = ''; mdToast(j.message || '模型清单已更新'); location.reload(); }
             else { mdToast('添加失败：' + ((j && j.message) || '未知错误')); }
         }).catch(function (err) { mdToast('添加失败：' + err); });
+    };
+
+    // 新建对话框「模型区」：内联输入框 + MD3 添加按钮，逗号分隔追加到 chips / 隐藏 JSON
+    window.mdCreateBackendAddModel = function (input) {
+        var raw = String(input.value || '').trim();
+        if (!raw) { mdToast('请输入模型 ID（多个用逗号分隔）'); input.focus(); return; }
+        var parts = raw.split(/[,，\s\n]+/).filter(Boolean);
+        var hidden = document.getElementById('createBackendModelsJson');
+        var box = document.getElementById('createBackendModelChips');
+        var list = [];
+        try { list = JSON.parse(hidden.value || '[]'); } catch (e) { list = []; }
+        var norm = function (v) { return String(v || '').toLowerCase(); };
+        var seen = {};
+        list.forEach(function (m) { seen[norm(m)] = true; });
+        var added = 0;
+        parts.forEach(function (m) { if (!seen[norm(m)]) { seen[norm(m)] = true; list.push(m); added++; } });
+        hidden.value = JSON.stringify(list);
+        box.innerHTML = '';
+        list.forEach(function (m, idx) {
+            var chip = document.createElement('span');
+            chip.className = 'md-chip md-chip--neutral';
+            chip.textContent = m;
+            var rm = document.createElement('button');
+            rm.type = 'button';
+            rm.className = 'md-icon-btn md-icon-btn--sm md-icon-btn--danger';
+            rm.title = '移除';
+            rm.setAttribute('aria-label', '移除 ' + m);
+            rm.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>';
+            rm.onclick = function () {
+                list.splice(idx, 1);
+                hidden.value = JSON.stringify(list);
+                chip.remove();
+            };
+            chip.appendChild(rm);
+            box.appendChild(chip);
+        });
+        input.value = '';
+        if (!added) mdToast('模型 ID 已在列表中');
+    };
+
+    // 页面初始化：既有配置回填到文本/图片、推理复选框
+    document.querySelectorAll('.md-card-input-types').forEach(function (row) {
+        var types = String(row.getAttribute('data-types') || '').toLowerCase().split(/[,，\s]+/).filter(Boolean);
+        if (!types.length) types = ['text'];
+        row.querySelectorAll('input[type="checkbox"]').forEach(function (c) {
+            c.checked = types.indexOf(c.value) >= 0;
+        });
+    });
+    document.querySelectorAll('.md-card-reasoning').forEach(function (row) {
+        var v = String(row.getAttribute('data-reasoning') || '').toLowerCase();
+        var on = v !== '' && v !== 'off';
+        row.querySelector('.md-reasoning-cb').checked = on;
+        var label = row.querySelector('[data-reasoning-level]');
+        label.textContent = on ? v : '';
+        label.style.display = on ? '' : 'none';
+    });
+
+    // 服务商卡片配置区：文本/图片复选框 -> inputTypes 逗号串
+    window.mdSyncCardInputTypes = function (row) {
+        var cbs = row.querySelectorAll('input[type="checkbox"]');
+        var picked = [];
+        cbs.forEach(function (c) { if (c.checked) picked.push(c.value); });
+        if (!picked.length) { cbs[0].checked = true; picked = ['text']; }
+        row.querySelector('input[name="inputTypes"]').value = picked.join(',');
+    };
+
+    // 服务商卡片配置区：推理复选框 -> reasoningLevel（取消写 off，勾选保留原值或默认 medium）
+    window.mdSyncCardReasoning = function (row) {
+        var cb = row.querySelector('.md-reasoning-cb');
+        var hidden = row.querySelector('input[name="reasoningLevel"]');
+        var label = row.querySelector('[data-reasoning-level]');
+        if (cb.checked) {
+            var v = hidden.value;
+            if (!v || v === 'off') v = 'medium';
+            hidden.value = v;
+            label.textContent = v;
+            label.style.display = '';
+        } else {
+            hidden.value = 'off';
+            label.style.display = 'none';
+        }
     };
 
     // 卡片「测试」：对主模型发最小补全验证连通

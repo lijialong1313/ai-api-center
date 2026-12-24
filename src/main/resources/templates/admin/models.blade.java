@@ -32,10 +32,7 @@
                     自动创建全部探测模型
                 </button>
             </form>
-            <button type="button" class="md-btn" onclick="mdToggleDialog('createModelDialog')">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
-                添加模型
-            </button>
+            <button type="button" class="md-btn md-btn--tonal" onclick="mdToggleDialog('createModelDialog')">＋ 添加模型</button>
         </div>
     </div>
 </div>
@@ -191,20 +188,18 @@
                 </div>
                 <div class="md-field">
                     <label class="md-label">输入类型</label>
-                    <input type="text" name="inputTypes" class="md-input" placeholder="text 或 text,image">
+                    <div class="md-check-row" onchange="mdCreateSyncInputTypes(this)">
+                        <label class="md-check-chip"><input type="checkbox" value="text" checked>文本</label>
+                        <label class="md-check-chip"><input type="checkbox" value="image">图片</label>
+                        <input type="hidden" name="inputTypes" value="text">
+                    </div>
                 </div>
                 <div class="md-field">
-                    <label class="md-label">推理档位</label>
-                    <select name="reasoningLevel" class="md-select">
-                        <option value="">关</option>
-                        <option value="off">关（off）</option>
-                        <option value="minimal">极低（minimal）</option>
-                        <option value="low">低（low）</option>
-                        <option value="medium">中（medium）</option>
-                        <option value="high">高（high）</option>
-                        <option value="xhigh">超高（xhigh）</option>
-                        <option value="max">最大（max）</option>
-                    </select>
+                    <label class="md-label">推理</label>
+                    <div class="md-check-row" onchange="mdCreateSyncReasoning(this)">
+                        <label class="md-check-chip"><input type="checkbox" class="md-reasoning-cb">推理</label>
+                        <input type="hidden" name="reasoningLevel" value="off">
+                    </div>
                 </div>
                 <div class="md-field md-field--full">
                     <label class="md-switch">
@@ -216,7 +211,7 @@
             </div>
             <div class="md-dialog-actions">
                 <button type="button" class="md-btn md-btn--text" onclick="mdToggleDialog('createModelDialog')">取消</button>
-                <button type="submit" class="md-btn">创建</button>
+                <button type="submit" class="md-btn md-btn--tonal">＋ 添加模型</button>
             </div>
         </form>
     </div>
@@ -343,21 +338,16 @@
                 <div class="mec-row">
                     <span class="mec-row-label">输入</span>
                     <div class="mec-select-group">
-                        <button type="button" class="mec-chip-btn" data-input="text" onclick="mdEditToggleInput('text')">
-                            <span class="mec-chip-icon">≡</span>文字
-                        </button>
-                        <button type="button" class="mec-chip-btn" data-input="image" onclick="mdEditToggleInput('image')">
-                            <span class="mec-chip-icon">▣</span>图片
-                        </button>
+                        <label class="md-check-chip"><input type="checkbox" data-input="text" onchange="mdEditToggleInput('text')">文本</label>
+                        <label class="md-check-chip"><input type="checkbox" data-input="image" onchange="mdEditToggleInput('image')">图片</label>
                     </div>
                 </div>
 
                 <div class="mec-row">
                     <span class="mec-row-label">推理</span>
                     <div class="mec-select-group">
-                        <label class="md-switch" title="开启或关闭推理档位">
-                            <input type="checkbox" id="editReasoningToggle" onchange="mdEditReasoningToggle()">
-                            <span class="md-switch-track"></span>
+                        <label class="md-check-chip" title="开启或关闭推理档位">
+                            <input type="checkbox" id="editReasoningToggle" onchange="mdEditReasoningToggle()">推理
                         </label>
                     </div>
                 </div>
@@ -414,6 +404,18 @@
 
 <script>
 (function () {
+    window.mdCreateSyncInputTypes = function (row) {
+        var picked = [];
+        row.querySelectorAll('input[type="checkbox"]').forEach(function (c) { if (c.checked) picked.push(c.value); });
+        if (!picked.length) { row.querySelector('input[type="checkbox"]').checked = true; picked = ['text']; }
+        row.querySelector('input[name="inputTypes"]').value = picked.join(',');
+    };
+
+    window.mdCreateSyncReasoning = function (row) {
+        var cb = row.querySelector('.md-reasoning-cb');
+        row.querySelector('input[name="reasoningLevel"]').value = cb.checked ? 'medium' : 'off';
+    };
+
     window.mdEditReasonings = [
         { label: '关',   value: 'off',     api: '省略' },
         { label: '极低', value: 'minimal', api: 'minimal' },
@@ -488,11 +490,9 @@
     };
 
     window.mdEditRenderInput = function () {
-        var btns = document.querySelectorAll('#editModelDialog [data-input]');
-        for (var i = 0; i < btns.length; i++) {
-            var on = window.mdEditState.input.indexOf(btns[i].getAttribute('data-input')) >= 0;
-            btns[i].className = 'mec-chip-btn' + (on ? ' active' : '');
-            btns[i].setAttribute('aria-pressed', on ? 'true' : 'false');
+        var cbs = document.querySelectorAll('#editModelDialog [data-input]');
+        for (var i = 0; i < cbs.length; i++) {
+            cbs[i].checked = window.mdEditState.input.indexOf(cbs[i].getAttribute('data-input')) >= 0;
         }
     };
 
@@ -533,7 +533,7 @@
 
     window.mdEditReasoningToggle = function () {
         var on = document.getElementById('editReasoningToggle').checked;
-        if (on && window.mdEditState.reasoning === 'off') window.mdEditState.reasoning = 'low';
+        if (on && window.mdEditState.reasoning === 'off') window.mdEditState.reasoning = 'medium';
         if (!on) window.mdEditState.reasoning = 'off';
         mdEditRenderReasoning();
     };
