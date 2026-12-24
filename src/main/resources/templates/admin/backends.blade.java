@@ -152,13 +152,13 @@
                             onclick="mdToggleModelConfig('{{ $backend->getId() }}-{{ $modelName }}')">
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.83L15.17 9 16.58 7.59 12 3 7.41 7.59 8.83 9 12 5.83zm0 12.34L8.83 15 7.42 16.41 12 21l4.59-4.59L15.17 15 12 18.17z"/></svg>
                     </button>
-                    <button type="button" class="md-icon-btn md-icon-btn--sm md-icon-btn--danger" title="从服务商移除" aria-label="从服务商移除模型"
-                            onclick="mdConfirm('从该服务商的模型清单移除 {{ $modelName }}？已注册的模型记录不受影响。','移除模型').then(function(ok){ if(ok) mdRemoveModel({{ $backend->getId() }}, {{ json_encode($modelName) }}); })">
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
-                    </button>
                 @else
                     <span class="md-chip md-chip--neutral">未注册</span>
                 @endif
+                <button type="button" class="md-icon-btn md-icon-btn--sm md-icon-btn--danger" title="从服务商移除" aria-label="从服务商移除模型"
+                        onclick="mdConfirm('从该服务商的模型清单移除 {{ $modelName }}？已注册的模型记录不受影响。','移除模型').then(function(ok){ if(ok) mdRemoveModel({{ $backend->getId() }}, {{ json_encode($modelName) }}); })">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
+                </button>
             </div>
             @if($m != null)
             <div class="model-config" id="modelConfig-{{ $backend->getId() }}-{{ $modelName }}" style="display:none">
@@ -472,9 +472,10 @@
             row.style.cssText = 'display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:8px;cursor:pointer';
             var cb = document.createElement('input');
             cb.type = 'checkbox';
-            cb.checked = !inList;           // 已在列表的不默认勾选（更新=追加新模型）
-            cb.disabled = inList;
+            cb.checked = inList;            // 与 DS Bot「模型服务商」一致：已在列表默认勾选，且可取消勾选以移除
+            cb.disabled = false;
             cb.className = 'fetch-model-cb';
+            cb.style.cssText = 'width:16px;height:16px;accent-color:var(--md-primary,#4f8cff);cursor:pointer;flex:none';
             cb.addEventListener('change', mdUpdateFetchCount);
             var nm = document.createElement('span');
             nm.textContent = name;
@@ -498,33 +499,69 @@
     window.mdFilterFetchModels = mdRenderFetchModels;
 
     window.mdToggleSelectAll = function () {
-        var cbs = document.querySelectorAll('#fetchModelsList .fetch-model-cb:not(:disabled)');
+        var cbs = document.querySelectorAll('#fetchModelsList .fetch-model-cb');
         var allOn = Array.prototype.every.call(cbs, function (c) { return c.checked; });
         Array.prototype.forEach.call(cbs, function (c) { c.checked = !allOn; });
         mdUpdateFetchCount();
     };
 
     function mdUpdateFetchCount() {
-        var n = 0;
-        document.querySelectorAll('#fetchModelsList .fetch-model-cb').forEach(function (c) { if (c.checked) n++; });
-        document.getElementById('fetchModelsCount').textContent = '已选 ' + n + ' 个';
+        var n = 0, plus = 0, minus = 0;
+        document.querySelectorAll('#fetchModelsList .fetch-model-cb').forEach(function (c) {
+            if (!c.checked) return;
+            n++;
+            var name = c.parentNode.querySelector('span').textContent;
+            var inList = state.existing.some(function (m) { return m && m.toLowerCase() === name.toLowerCase(); });
+            if (!inList) plus++;
+        });
+        state.existing.forEach(function (m) {
+            var still = Array.prototype.some.call(document.querySelectorAll('#fetchModelsList .fetch-model-cb'), function (c) {
+                return c.checked && c.parentNode.querySelector('span').textContent.toLowerCase() === String(m).toLowerCase();
+            });
+            if (!still) minus++;
+        });
+        var delta = (plus ? ' +' + plus : '') + (minus ? ' -' + minus : '');
+        document.getElementById('fetchModelsCount').textContent = '已选 ' + n + ' 个' + delta;
     }
 
     window.mdUpdateBackendModels = function () {
         var picked = [];
         document.querySelectorAll('#fetchModelsList .fetch-model-cb').forEach(function (c) { if (c.checked) picked.push(c.parentNode.querySelector('span').textContent); });
-        if (!picked.length) { mdToast('请先勾选模型'); return; }
+        var norm = function (s) { return String(s || '').toLowerCase(); };
+        var toAdd = picked.filter(function (name) {
+            return !state.existing.some(function (m) { return norm(m) === norm(name); });
+        });
+        var toRemove = state.existing.filter(function (name) {
+            return !picked.some(function (p) { return norm(p) === norm(name); });
+        });
+        if (!toAdd.length && !toRemove.length) { mdToast('模型清单未变更'); mdToggleDialog('fetchModelsDialog'); return; }
         var btn = document.getElementById('fetchModelsUpdate');
         btn.disabled = true;
-        fetch('/admin/backends/update-models', {
-            method: 'POST',
-            headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: 'id=' + encodeURIComponent(state.backendId) + '&models=' + encodeURIComponent(picked.join(','))
-        }).then(function (r) { return r.json(); }).then(function (j) {
-            btn.disabled = false;
-            if (j && j.success) { mdToast(j.message || '模型清单已更新'); location.reload(); }
-            else { mdToast('更新失败：' + ((j && j.message) || '未知错误')); }
-        }).catch(function (err) { btn.disabled = false; mdToast('更新失败：' + err); });
+        var chain = Promise.resolve();
+        toRemove.forEach(function (name) {
+            chain = chain.then(function () {
+                return fetch('/admin/backends/remove-model', {
+                    method: 'POST',
+                    headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: 'id=' + encodeURIComponent(state.backendId) + '&model=' + encodeURIComponent(name)
+                }).then(function (r) { return r.json(); }).then(function (j) {
+                    if (!j || !j.success) throw new Error((j && j.message) || '移除 ' + name + ' 失败');
+                });
+            });
+        });
+        if (toAdd.length) {
+            chain = chain.then(function () {
+                return fetch('/admin/backends/update-models', {
+                    method: 'POST',
+                    headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: 'id=' + encodeURIComponent(state.backendId) + '&models=' + encodeURIComponent(toAdd.join(','))
+                }).then(function (r) { return r.json(); }).then(function (j) {
+                    if (!j || !j.success) throw new Error((j && j.message) || '更新失败');
+                });
+            });
+        }
+        chain.then(function () { mdToast('模型清单已更新'); location.reload(); })
+            .catch(function (err) { btn.disabled = false; mdToast('更新失败：' + (err && err.message ? err.message : err)); });
     };
 
     // 卡片「添加」：手工填模型名（逗号/空格分隔），并入该服务商清单
