@@ -15,6 +15,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.io.OutputStream;
@@ -311,6 +312,95 @@ class BugBatch20261224Test {
         } catch (Exception e) {
             return 1;
         }
+    }
+
+    // ==================== 6. 连续添加多台后端（用户 2026-12-24 反馈） ====================
+
+    @Test
+    @DisplayName("⑥ /admin/backends：连续创建多台后端互不冲突，各自独立落库并回列表页")
+    void createMultipleBackendsSequentiallyEachPersists() throws Exception {
+        // 用户反馈「添加一个 GPU 后端之后怎么再添加第二个」：后端无单台限制，
+        // 每台独立成行；用真实路由连续提交两台，验证都落库且各自可查到。
+        String base = "http://127.0.0.1:" + freePort();
+        mockMvc.perform(post("/admin/backends")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("name", "连续添加-甲")
+                        .param("backendId", "w74-multi-a")
+                        .param("baseUrl", base)
+                        .param("capacity", "2"))
+                .andExpect(status().is3xxRedirection());
+        mockMvc.perform(post("/admin/backends")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("name", "连续添加-乙")
+                        .param("baseUrl", base)
+                        .param("capacity", "1"))
+                .andExpect(status().is3xxRedirection());
+
+        // 第一台显式 backendId；第二台留空 → 自动生成 gpu-xxxxxxxx，二者并存
+        List<BackendPool> all = backendPoolService.list();
+        createdBackendIds.addAll(all.stream().map(BackendPool::getId).toList());
+        assertThat(all).anySatisfy(p -> {
+            assertThat(p.getBackendId()).isEqualTo("w74-multi-a");
+            assertThat(p.getName()).isEqualTo("连续添加-甲");
+            assertThat(p.getCapacity()).isEqualTo(2);
+        });
+        assertThat(all).anySatisfy(p -> {
+            assertThat(p.getBackendId()).startsWith("gpu-");
+            assertThat(p.getName()).isEqualTo("连续添加-乙");
+        });
+        assertThat(all.stream().filter(p -> "连续添加-甲".equals(p.getName())).count())
+                .as("同一次会话连续添加两台，甲只应有一行").isEqualTo(1);
+    }
+
+    // ==================== 7. 复选框提交兼容（inputTypes / reasoningLevel） ====================
+
+    @Test
+    @DisplayName("⑦ card-config：复选框提交形态（text / text,image / off / 空串）全部正确归一化")
+    void cardConfigAcceptsCheckboxSubmissionShapes() throws Exception {
+        String name = "w74-cb-" + Long.toHexString(System.nanoTime());
+        createdModelNames.add(name);
+        AiModel m = modelService.create(name, null, null, null, "CNY", true);
+
+        // ① 只勾「文本」→ inputTypes=text（前端 mdSyncCardInputTypes 至少保一个 text）
+        mockMvc.perform(post("/admin/models/card-config")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("id", String.valueOf(m.getId()))
+                        .param("inputTypes", "text")
+                        .param("reasoningLevel", "off"))
+                .andExpect(status().is3xxRedirection());
+        AiModel saved = AiModel.findByModelName(name);
+        assertThat(saved.getInputTypes()).isEqualTo("text");
+        assertThat(saved.getReasoningLevel()).isEqualTo("off");
+
+        // ② 勾「文本+图片」→ inputTypes=text,image（逗号串）
+        mockMvc.perform(post("/admin/models/card-config")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("id", String.valueOf(m.getId()))
+                        .param("inputTypes", "text,image")
+                        .param("reasoningLevel", "high"))
+                .andExpect(status().is3xxRedirection());
+        saved = AiModel.findByModelName(name);
+        assertThat(saved.getInputTypes()).isEqualTo("text,image");
+        assertThat(saved.getReasoningLevel()).isEqualTo("high");
+
+        // ③ 推理复选框取消 → 前端写 off；后端存 off（非 null，与下拉「关（off）」一致）
+        mockMvc.perform(post("/admin/models/card-config")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("id", String.valueOf(m.getId()))
+                        .param("reasoningLevel", "off"))
+                .andExpect(status().is3xxRedirection());
+        assertThat(AiModel.findByModelName(name).getReasoningLevel()).isEqualTo("off");
+
+        // ④ 空串（清空语义）→ null；未传字段不受影响
+        mockMvc.perform(post("/admin/models/card-config")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("id", String.valueOf(m.getId()))
+                        .param("inputTypes", "")
+                        .param("reasoningLevel", ""))
+                .andExpect(status().is3xxRedirection());
+        saved = AiModel.findByModelName(name);
+        assertThat(saved.getInputTypes()).isNull();
+        assertThat(saved.getReasoningLevel()).isNull();
     }
 
     private Long createBackend(String backendId) {
