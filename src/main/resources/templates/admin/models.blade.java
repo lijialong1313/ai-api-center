@@ -26,7 +26,7 @@
             <span class="md-chip md-chip--primary">7 天费用 ¥{{ sprintf('%.2f', $totalCost) }}</span>
             @endif
             <form method="post" action="/admin/models/auto-create" id="autoCreateForm"
-                  onsubmit="return mdConfirm('自动汇总所有 GPU 后端探测到的模型并批量注册（默认未定价、启用；已存在的跳过）。确定继续？','一键自动创建').then(function(ok){ if(ok) document.getElementById('autoCreateForm').submit(); })">
+                  onsubmit="return mdAutoCreateConfirm()">
                 <button type="submit" class="md-btn md-btn--tonal" id="autoCreateBtn">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
                     自动创建全部探测模型
@@ -93,14 +93,14 @@
                 @endif
             </td>
             <td>
-                @if($m->getInputTypes() != null && !$m->getInputTypes().isBlank())
+                @if($m->getInputTypes() != null && strlen(trim($m->getInputTypes())) > 0)
                 <span class="md-chip md-chip--neutral">{{ $m->getInputTypes() }}</span>
                 @else
                 <span class="md-chip md-chip--neutral">text</span>
                 @endif
             </td>
             <td>
-                @if($m->getReasoningLevel() != null && !$m->getReasoningLevel().isBlank() && $m->getReasoningLevel() != 'off')
+                @if($m->getReasoningLevel() != null && strlen(trim($m->getReasoningLevel())) > 0 && $m->getReasoningLevel() != 'off')
                 <span class="md-chip md-chip--warn">{{ $m->getReasoningLevel() }}</span>
                 @else
                 <span class="muted">关</span>
@@ -134,7 +134,7 @@
             </td>
             <td class="md-cell-actions">
                 <button type="button" class="md-btn md-btn--sm md-btn--tonal"
-                        onclick="mdOpenEditModel({{ $m->getId() }}, '{{ $m->getModelName() }}', '{{ $m->getDisplayName() ?: '' }}', {{ $m->getPromptPricePerM() !== null ? $m->getPromptPricePerM() : 'null' }}, {{ $m->getCompletionPricePerM() !== null ? $m->getCompletionPricePerM() : 'null' }}, '{{ $m->resolvedCurrency() }}', {{ $m->getContextLength() !== null ? $m->getContextLength() : 'null' }}, {{ $m->getMaxOutputTokens() !== null ? $m->getMaxOutputTokens() : 'null' }}, '{{ $m->getInputTypes() ?: '' }}', '{{ $m->getReasoningLevel() ?: '' }}', {{ $m->isEnabled() ? 'true' : 'false' }})">
+                        onclick="mdOpenEditModel({{ $m->getId() }}, {{ json_encode($m->getModelName()) }}, {{ json_encode($m->getDisplayName() ?: '') }}, {{ $m->getPromptPricePerM() !== null ? $m->getPromptPricePerM() : 'null' }}, {{ $m->getCompletionPricePerM() !== null ? $m->getCompletionPricePerM() : 'null' }}, {{ json_encode($m->resolvedCurrency()) }}, {{ $m->getContextLength() !== null ? $m->getContextLength() : 'null' }}, {{ $m->getMaxOutputTokens() !== null ? $m->getMaxOutputTokens() : 'null' }}, {{ json_encode($m->getInputTypes() ?: '') }}, {{ json_encode($m->getReasoningLevel() ?: '') }}, {{ $m->isEnabled() ? 'true' : 'false' }})">
                     编辑
                 </button>
                 <button type="button" class="md-btn md-btn--sm md-btn--danger"

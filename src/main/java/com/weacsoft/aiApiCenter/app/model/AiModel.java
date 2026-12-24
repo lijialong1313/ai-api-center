@@ -124,6 +124,29 @@ public class AiModel extends BaseModel<AiModel, Long> {
         return record == null ? null : record.toObject();
     }
 
+    /**
+     * 按模型名查，<b>大小写不敏感</b>。与 {@link #findByModelName}（精确匹配）区分：
+     * 上游 /v1/models 的命名与客户端上送大小写可能不一致，调度侧
+     * {@link com.weacsoft.aiApiCenter.app.model.BackendPool#supportsModel} 已用
+     * {@code equalsIgnoreCase}，注册表查询侧统一大小写不敏感以免「清单里有、注册表查不到」。
+     * 大小写不敏感比较在 Java 侧做（SQLite 默认 BINARY 区分大小写，不能靠 SQL COLLATE）；
+     * 多条匹配（仅大小写不同）时取首条。
+     *
+     * @return 无匹配返回 {@code null}
+     */
+    public static AiModel findByModelNameIgnoreCase(String modelName) {
+        if (modelName == null || modelName.isBlank()) {
+            return null;
+        }
+        String target = modelName.trim();
+        for (AiModel m : AiModel.self().newQuery().get().toObjectList()) {
+            if (m.modelName != null && m.modelName.trim().equalsIgnoreCase(target)) {
+                return m;
+            }
+        }
+        return null;
+    }
+
     /** 全部模型（按名升序，管理列表用） */
     public static List<AiModel> all() {
         return AiModel.self().newQuery()

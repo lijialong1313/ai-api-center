@@ -138,10 +138,10 @@
                     @if($m->getMaxOutputTokens() != null)
                     <span class="md-chip md-chip--neutral">输出 {{ $m->getMaxOutputTokens() }}</span>
                     @endif
-                    @if($m->getReasoningLevel() != null && !$m->getReasoningLevel().isBlank() && $m->getReasoningLevel() != 'off')
+                    @if($m->getReasoningLevel() != null && strlen(trim($m->getReasoningLevel())) > 0 && $m->getReasoningLevel() != 'off')
                     <span class="md-chip md-chip--warn">推理</span>
                     @endif
-                    @if($m->getInputTypes() != null && !$m->getInputTypes().isBlank())
+                    @if($m->getInputTypes() != null && strlen(trim($m->getInputTypes())) > 0)
                     <span class="md-chip md-chip--neutral">{{ $m->getInputTypes() }}</span>
                     @endif
                     <button type="button" class="md-icon-btn md-icon-btn--sm" title="展开配置" aria-label="展开模型配置"
@@ -149,7 +149,7 @@
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.83L15.17 9 16.58 7.59 12 3 7.41 7.59 8.83 9 12 5.83zm0 12.34L8.83 15 7.42 16.41 12 21l4.59-4.59L15.17 15 12 18.17z"/></svg>
                     </button>
                     <button type="button" class="md-icon-btn md-icon-btn--sm md-icon-btn--danger" title="从服务商移除" aria-label="从服务商移除模型"
-                            onclick="mdConfirm('从该服务商的模型清单移除 {{ $modelName }}？已注册的模型记录不受影响。','移除模型').then(function(ok){ if(ok) mdRemoveModel({{ $backend->getId() }}, '{{ $modelName }}'); })">
+                            onclick="mdConfirm('从该服务商的模型清单移除 {{ $modelName }}？已注册的模型记录不受影响。','移除模型').then(function(ok){ if(ok) mdRemoveModel({{ $backend->getId() }}, {{ json_encode($modelName) }}); })">
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
                     </button>
                 @else
@@ -199,7 +199,7 @@
                     </div>
                 </form>
                 <div style="margin-top:6px">
-                    <button type="button" class="md-btn md-btn--sm md-btn--tonal" onclick="mdTestModel({{ $backend->getId() }}, '{{ $m->getModelName() }}', this)">⚡ 测试模型</button>
+                    <button type="button" class="md-btn md-btn--sm md-btn--tonal" onclick="mdTestModel({{ $backend->getId() }}, {{ json_encode($m->getModelName()) }}, this)">⚡ 测试模型</button>
                 </div>
             </div>
             @endif
@@ -356,10 +356,10 @@
                         <div class="md-hint" style="margin:0 0 4px">当前已设置：<span class="mono">{{ $backend->maskedApiKey() }}</span></div>
                         @endif
                         <div style="display:flex;align-items:center;gap:6px">
-                            <input class="md-input" type="password" name="apiKey" id="backendApiKey-{{ $backend->getId() }}"
+                            <input class="md-input" type="password" name="apiKey" id="backendApiKeyEdit-{{ $backend->getId() }}"
                                    placeholder="@if($backend->hasApiKey())留空保持不变，输入新值覆盖@else未设置，可填入@endif" autocomplete="new-password" style="flex:1">
                             <button type="button" class="md-icon-btn md-icon-btn--sm" title="显示 / 隐藏" aria-label="显示或隐藏上游 API Key"
-                                    onclick="mdToggleSecret('backendApiKey-{{ $backend->getId() }}', this)">
+                                    onclick="mdToggleSecret('backendApiKeyEdit-{{ $backend->getId() }}', this)">
                                 <svg class="md-eye-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg>
                                 <svg class="md-eye-off" viewBox="0 0 24 24" aria-hidden="true" style="display:none"><path d="M12 7c2.76 0 5 2.24 5 5 0 .65-.13 1.26-.36 1.83l2.92 2.92c1.51-1.26 2.7-2.89 3.43-4.75-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-3.98.7l2.16 2.16C10.74 7.13 11.35 7 12 7zM2 4.27l2.28 2.28.46.46C3.08 8.3 1.78 10.02 1 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84l.42.42L19.73 22 21 20.73 3.27 3 2 4.27zM7.53 9.8l1.55 1.55c-.05.21-.08.43-.08.65 0 1.66 1.34 3 3 3 .22 0 .44-.03.65-.08l1.55 1.55c-.67.33-1.41.53-2.2.53-2.76 0-5-2.24-5-5 0-.79.2-1.53.53-2.2zm4.31-.78l3.15 3.15.02-.16c0-1.66-1.34-3-3-3l-.17.01z"/></svg>
                             </button>

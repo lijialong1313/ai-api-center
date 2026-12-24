@@ -282,7 +282,7 @@ public class AdminController {
                     .parse(b.getModelsJson());
             modelNames.put(String.valueOf(b.getId()), names);
             for (String n : names) {
-                AiModel m = AiModel.findByModelName(n);
+                AiModel m = AiModel.findByModelNameIgnoreCase(n);
                 if (m != null) {
                     modelConfig.put(n, m);
                 }
@@ -418,7 +418,12 @@ public class AdminController {
      * 返回 HTTP 200 + {@code {success:false, message:...}}，不抛 500。
      */
     public Response discoverBackendModels(Request request) {
-        Long id = parseLong(request.input("id"));
+        // 页面 action 是路径参数式（/admin/backends/discover-models/<id>），
+        // 优先取路径参数；基址式（/admin/backends/discover-models + 表单 id，测试/脚本用）兜底。
+        Long id = parseLong(request.routeParam("id"));
+        if (id == null) {
+            id = parseLong(request.input("id"));
+        }
         if (id == null) {
             return ResponseBuilder.error(400, "缺少 id");
         }
@@ -686,7 +691,8 @@ public class AdminController {
         } catch (IllegalArgumentException e) {
             return ResponseBuilder.error(400, e.getMessage());
         }
-        return ResponseBuilder.redirect("/admin/models?message=" + urlEncode("模型配置已更新"));
+        // 卡片配置在「GPU 后端管理」页维护，保存后回到该页（而非模型管理页）
+        return ResponseBuilder.redirect("/admin/backends?message=" + urlEncode("模型配置已更新"));
     }
     // ==================== 管理员管理 ====================
 

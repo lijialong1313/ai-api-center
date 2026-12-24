@@ -288,9 +288,21 @@ public class BackendPoolService {
                 .baseUrl(base)
                 .requestFactory(testRequestFactory())
                 .build();
-        // 手拼最小请求体（messages 固定一句 ping），避免引入额外 DTO；模型名转义防注入
-        String payload = "{\"model\":\"" + modelName.trim().replace("\"", "\\\"")
-                + "\",\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}],\"max_tokens\":1,\"stream\":false}";
+        // 用 Jackson 序列化请求体（ObjectNode），避免手拼 JSON 时模型名含引号/反斜杠/
+        // 控制字符破坏结构（旧实现只 replace("\"","\\\"")，漏反斜杠与控制字符）。
+        String payload;
+        try {
+            com.fasterxml.jackson.databind.node.ObjectNode node =
+                    new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode();
+            node.put("model", modelName.trim());
+            node.putArray("messages").addObject()
+                    .put("role", "user").put("content", "ping");
+            node.put("max_tokens", 1);
+            node.put("stream", false);
+            payload = node.toString();
+        } catch (Exception e) {
+            return new ModelTestResult(false, "请求体构造失败：" + e.getMessage(), 0);
+        }
         try {
             org.springframework.http.ResponseEntity<String> resp = client.post().uri("/v1/chat/completions")
                     .headers(h -> {
@@ -690,7 +702,12 @@ public class BackendPoolService {
         return factory;
     }
 
-    /** 去掉末尾斜杠，避免拼出 {@code //health} */
+    /**
+     * 归一化 baseUrl：去末尾斜杠（避免拼出 {@code //health}），再去掉结尾的 {@code /v1}
+     * （本服务所有探测路径已自带 {@code /v1/} 前缀，若用户把 vLLM 完整地址
+     * {@code http://host:port/v1} 填进来，不归一会拼成 {@code /v1/v1/models} 404）。
+     * 仅去掉<b>末尾一段</b> {@code /v1}，不碰路径中间的 {@code /v1}。
+     */
     private static String normalizeBaseUrl(String baseUrl) {
         if (baseUrl == null) {
             return null;
@@ -698,6 +715,14 @@ public class BackendPoolService {
         String trimmed = baseUrl.trim();
         while (trimmed.endsWith("/")) {
             trimmed = trimmed.substring(0, trimmed.length() - 1);
+        }
+        // 去掉结尾的 /v1（只一段；/api/v1/v1 这种极端情形保留第一段 /v1 由调用方自行核对）
+        if (trimmed.endsWith("/v1")) {
+            trimmed = trimmed.substring(0, trimmed.length() - "/v1".length());
+            // 去掉 /v1 后若又留下尾斜杠（理论上不会，因先去过斜杠），再清一次
+            while (trimmed.endsWith("/")) {
+                trimmed = trimmed.substring(0, trimmed.length() - 1);
+            }
         }
         return trimmed;
     }

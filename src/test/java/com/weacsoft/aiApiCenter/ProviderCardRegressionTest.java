@@ -410,7 +410,7 @@ class ProviderCardRegressionTest {
                         .param("modelName", name))
                 .andExpect(status().is3xxRedirection())
                 .andReturn();
-        assertThat(r.getResponse().getRedirectedUrl()).startsWith("/admin/models?message=");
+        assertThat(r.getResponse().getRedirectedUrl()).startsWith("/admin/backends?message=");
 
         AiModel saved = AiModel.findByModelName(name);
         assertThat(saved).isNotNull();

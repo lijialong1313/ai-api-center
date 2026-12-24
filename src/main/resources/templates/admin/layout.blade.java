@@ -507,6 +507,20 @@
         if (off) { off.style.display = toText ? '' : 'none'; }
     };
 
+    // 一键自动创建确认：mdConfirm 返回 Promise，直接写在 onsubmit 里会恒 truthy（取消也
+    // 继续默认提交，且回调里又手动 submit → 双提交）。改为 onsubmit 返回 mdAutoCreateConfirm()，
+    // 它返回 false 阻止默认提交，用户点「确定」后才手动提交一次。
+    window.mdAutoCreateConfirm = function () {
+        mdConfirm('自动汇总所有 GPU 后端探测到的模型并批量注册（默认未定价、启用；已存在的跳过）。确定继续？', '一键自动创建')
+            .then(function (ok) {
+                if (ok) {
+                    var f = document.getElementById('autoCreateForm');
+                    if (f) { f.submit(); }
+                }
+            });
+        return false;
+    };
+
     document.addEventListener('click', function (e) {
         var t = e.target;
         if (t && t.classList && t.classList.contains('md-dialog-overlay')) {
