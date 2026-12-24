@@ -222,91 +222,385 @@
     </div>
 </div>
 
-{{-- 编辑模型对话框 --}}
+{{-- 编辑模型对话框：卡片式两栏（对齐用户提供的模型卡片样式，沿用 layout 的 MD3 令牌） --}}
+<style>
+#editModelDialog .md-dialog { width: min(900px, 100%); padding: 18px; background: var(--md-surface-container-low); }
+#editModelDialog .model-edit-card {
+    background: var(--md-surface); border-radius: var(--md-radius-lg);
+    box-shadow: var(--md-shadow-1); padding: 18px 22px 16px;
+}
+#editModelDialog .mec-head { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:16px; }
+#editModelDialog .mec-title { font-size:16px; font-weight:600; letter-spacing:.2px; }
+#editModelDialog .mec-chips { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+#editModelDialog .mec-badge {
+    display:inline-flex; align-items:center; justify-content:center; min-width:32px; height:24px;
+    padding:0 8px; border-radius:6px; background:var(--md-surface-container-high);
+    color:var(--md-on-surface-variant); font-size:11.5px; font-weight:600; white-space:nowrap;
+}
+#editModelDialog .mec-badge--on { background:var(--md-primary-container); color:var(--md-on-primary-container); }
+#editModelDialog .mec-badge--off { opacity:.55; }
+#editModelDialog .mec-grid { display:grid; grid-template-columns:1fr 1fr; gap:0 20px; }
+#editModelDialog .mec-grid .md-field { margin-bottom:14px; }
+#editModelDialog .mec-row { display:flex; align-items:center; gap:14px; flex-wrap:wrap; margin-bottom:12px; }
+#editModelDialog .mec-row-label { width:62px; flex-shrink:0; font-size:12px; font-weight:500; color:var(--md-on-surface-variant); }
+#editModelDialog .mec-select-group { display:flex; align-items:center; gap:10px; flex-wrap:wrap; flex:1; }
+#editModelDialog .mec-chip-btn {
+    display:inline-flex; align-items:center; gap:6px; height:32px; padding:0 15px;
+    border-radius:var(--md-radius-full); border:1px solid var(--md-outline-variant);
+    background:var(--md-surface); color:var(--md-on-surface-variant);
+    font:inherit; font-size:13px; font-weight:500; cursor:pointer; transition:all .15s;
+}
+#editModelDialog .mec-chip-btn:hover:not([disabled]) { border-color:var(--md-primary); color:var(--md-primary); }
+#editModelDialog .mec-chip-btn.active {
+    background:var(--md-primary-container); border-color:var(--md-primary);
+    color:var(--md-on-primary-container); font-weight:600;
+}
+#editModelDialog .mec-chip-btn[disabled] { opacity:.45; cursor:not-allowed; }
+#editModelDialog .mec-chip-icon { font-size:14px; line-height:1; }
+#editModelDialog .mec-map {
+    display:flex; align-items:center; gap:8px 12px; flex-wrap:wrap; flex:1;
+    font-size:12px; color:var(--md-on-surface-variant);
+}
+#editModelDialog .mec-map-item { display:inline-flex; align-items:center; gap:6px; }
+#editModelDialog .mec-map-item .mec-map-val {
+    display:inline-flex; align-items:center; min-width:64px; height:30px; padding:0 10px;
+    border:1px solid var(--md-outline-variant); border-radius:var(--md-radius-sm);
+    background:var(--md-surface); font-family:ui-monospace,SFMono-Regular,Consolas,"Courier New",monospace;
+    font-size:12px; color:var(--md-on-surface);
+}
+#editModelDialog .mec-map-item.active .mec-map-val {
+    border-color:var(--md-primary); background:var(--md-primary-container);
+    color:var(--md-on-primary-container); font-weight:600;
+}
+#editModelDialog .mec-secondary {
+    margin-top:14px; padding-top:12px; border-top:1px dashed var(--md-outline-variant);
+}
+#editModelDialog .mec-secondary summary {
+    cursor:pointer; font-size:12.5px; font-weight:600; color:var(--md-on-surface-variant);
+    list-style:none; display:flex; align-items:center; gap:6px;
+}
+#editModelDialog .mec-secondary summary::-webkit-details-marker { display:none; }
+#editModelDialog .mec-secondary summary::before { content:'▸'; font-size:11px; }
+#editModelDialog .mec-secondary[open] summary { margin-bottom:12px; }
+#editModelDialog .mec-secondary[open] summary::before { content:'▾'; }
+#editModelDialog .mec-foot { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:16px; }
+@media (max-width: 720px) {
+    #editModelDialog .md-dialog { padding:10px; }
+    #editModelDialog .model-edit-card { padding:14px 14px 12px; }
+    #editModelDialog .mec-grid { grid-template-columns:1fr; gap:0; }
+    #editModelDialog .mec-row-label { width:100%; }
+}
+</style>
+
 <div id="editModelDialog" class="md-dialog-overlay">
     <div class="md-dialog">
-        <h3 class="md-dialog-title">编辑模型</h3>
-        <form method="post" action="/admin/models/update" id="editModelForm">
-            <input type="hidden" name="id" id="editModelId">
-            <div class="md-field md-field--grid">
-                <div class="md-field md-field--full">
-                    <label class="md-label">模型名</label>
-                    <input type="text" class="md-input" id="editModelName" disabled>
-                </div>
-                <div class="md-field">
-                    <label class="md-label">展示名</label>
-                    <input type="text" name="displayName" class="md-input" id="editDisplayName">
-                </div>
-                <div class="md-field">
-                    <label class="md-label">输入单价（每百万 token）</label>
-                    <input type="number" name="promptPricePerM" class="md-input" step="0.01" min="0" id="editPromptPrice">
-                </div>
-                <div class="md-field">
-                    <label class="md-label">输出单价（每百万 token）</label>
-                    <input type="number" name="completionPricePerM" class="md-input" step="0.01" min="0" id="editCompletionPrice">
-                </div>
-                <div class="md-field">
-                    <label class="md-label">币种</label>
-                    <select name="currency" class="md-select" id="editCurrency">
-                        <option value="CNY">CNY（人民币）</option>
-                        <option value="USD">USD（美元）</option>
-                    </select>
-                </div>
-                <div class="md-field">
-                    <label class="md-label">上下文长度</label>
-                    <input type="number" name="contextLength" class="md-input" step="1" min="0" id="editContextLength">
-                </div>
-                <div class="md-field">
-                    <label class="md-label">最大输出</label>
-                    <input type="number" name="maxOutputTokens" class="md-input" step="1" min="0" id="editMaxOutput">
-                </div>
-                <div class="md-field">
-                    <label class="md-label">输入类型</label>
-                    <input type="text" name="inputTypes" class="md-input" id="editInputTypes" placeholder="text 或 text,image">
-                </div>
-                <div class="md-field">
-                    <label class="md-label">推理档位</label>
-                    <select name="reasoningLevel" class="md-select" id="editReasoningLevel">
-                        <option value="">关</option>
-                        <option value="off">关（off）</option>
-                        <option value="minimal">极低（minimal）</option>
-                        <option value="low">低（low）</option>
-                        <option value="medium">中（medium）</option>
-                        <option value="high">高（high）</option>
-                        <option value="xhigh">超高（xhigh）</option>
-                        <option value="max">最大（max）</option>
-                    </select>
-                </div>
-                <div class="md-field md-field--full">
-                    <label class="md-switch">
-                        <input type="checkbox" name="enabled" value="1" id="editEnabled">
-                        <span class="md-switch-track"></span>
-                        <span style="margin-left:8px">启用（参与调度与计费）</span>
-                    </label>
+        <div class="model-edit-card">
+            <div class="mec-head">
+                <div class="mec-title" id="editModelTitle">编辑模型</div>
+                <div class="mec-chips">
+                    <span class="mec-badge" id="editChipContext">—</span>
+                    <span class="mec-badge" id="editChipInput">文字</span>
+                    <span class="mec-badge" id="editChipReasoning">关</span>
+                    <span class="mec-badge" id="editChipEnabled">启用</span>
                 </div>
             </div>
-            <div class="md-dialog-actions">
-                <button type="button" class="md-btn md-btn--text" onclick="mdToggleDialog('editModelDialog')">取消</button>
-                <button type="submit" class="md-btn">保存</button>
-            </div>
-        </form>
+            <form method="post" action="/admin/models/update" id="editModelForm" onsubmit="return mdEditSubmit()">
+                <input type="hidden" name="id" id="editModelId">
+                <input type="hidden" name="inputTypes" id="editInputTypes">
+                <input type="hidden" name="reasoningLevel" id="editReasoningLevel">
+                <input type="hidden" name="contextLength" id="editContextLength">
+                <input type="hidden" name="maxOutputTokens" id="editMaxOutput">
+                <div class="mec-grid">
+                    <div class="md-field">
+                        <label class="md-label" for="editDisplayName">显示名称</label>
+                        <input type="text" name="displayName" class="md-input" id="editDisplayName" placeholder="可空，缺省回退模型名">
+                    </div>
+                    <div class="md-field">
+                        <label class="md-label" for="editModelName">模型 ID</label>
+                        <input type="text" class="md-input mono" id="editModelName" disabled>
+                    </div>
+                    <div class="md-field">
+                        <label class="md-label" for="editContextPreset">上下文窗口</label>
+                        <select class="md-select" id="editContextPreset" onchange="mdEditContextChange()">
+                            <option value="">未设置</option>
+                            <option value="1000000">1M</option>
+                            <option value="128000">128K</option>
+                            <option value="200000">200K</option>
+                            <option value="256000">256K</option>
+                            <option value="512000">512K</option>
+                            <option value="custom">自定义…</option>
+                        </select>
+                        <input type="number" class="md-input" id="editContextCustom" min="0" step="1"
+                               placeholder="上下文 token 数" style="display:none;margin-top:6px">
+                    </div>
+                    <div class="md-field">
+                        <label class="md-label" for="editMaxOutputText">最大输出</label>
+                        <input type="text" class="md-input" id="editMaxOutputText"
+                               placeholder="如 128K 或 128000" title="支持 128K / 1M 或直接数字（K=1000，M=1000000）">
+                    </div>
+                </div>
+
+                <div class="mec-row">
+                    <span class="mec-row-label">输入</span>
+                    <div class="mec-select-group">
+                        <button type="button" class="mec-chip-btn" data-input="text" onclick="mdEditToggleInput('text')">
+                            <span class="mec-chip-icon">≡</span>文字
+                        </button>
+                        <button type="button" class="mec-chip-btn" data-input="image" onclick="mdEditToggleInput('image')">
+                            <span class="mec-chip-icon">▣</span>图片
+                        </button>
+                    </div>
+                </div>
+
+                <div class="mec-row">
+                    <span class="mec-row-label">推理</span>
+                    <div class="mec-select-group">
+                        <label class="md-switch" title="开启或关闭推理档位">
+                            <input type="checkbox" id="editReasoningToggle" onchange="mdEditReasoningToggle()">
+                            <span class="md-switch-track"></span>
+                        </label>
+                    </div>
+                </div>
+                <div class="mec-row">
+                    <span class="mec-row-label"></span>
+                    <div class="mec-select-group" id="editReasoningChips"></div>
+                </div>
+                <div class="mec-row" style="margin-bottom:12px">
+                    <span class="mec-row-label">接口取值</span>
+                    <div class="mec-map" id="editReasoningMap"></div>
+                </div>
+
+                <details class="mec-secondary">
+                    <summary>定价与启用（次要设置）</summary>
+                    <div class="mec-grid" style="margin-top:12px">
+                        <div class="md-field">
+                            <label class="md-label">输入单价（每百万 token）</label>
+                            <input type="number" name="promptPricePerM" class="md-input" step="0.01" min="0" id="editPromptPrice" placeholder="可空=未定价">
+                        </div>
+                        <div class="md-field">
+                            <label class="md-label">输出单价（每百万 token）</label>
+                            <input type="number" name="completionPricePerM" class="md-input" step="0.01" min="0" id="editCompletionPrice" placeholder="可空=未定价">
+                        </div>
+                        <div class="md-field">
+                            <label class="md-label">币种</label>
+                            <select name="currency" class="md-select" id="editCurrency">
+                                <option value="CNY">CNY（人民币）</option>
+                                <option value="USD">USD（美元）</option>
+                            </select>
+                        </div>
+                        <div class="md-field" style="justify-content:flex-end">
+                            <label class="md-switch">
+                                <input type="checkbox" name="enabled" value="1" id="editEnabled">
+                                <span class="md-switch-track"></span>
+                                <span style="margin-left:8px">启用（参与调度与计费）</span>
+                            </label>
+                        </div>
+                    </div>
+                </details>
+
+                <div class="mec-foot">
+                    <button type="button" class="md-btn md-btn--outlined md-btn--sm"
+                            title="模型注册表未与具体 GPU 后端绑定，连通性测试请在「GPU 后端」页对相应后端执行"
+                            onclick="mdToast('模型未绑定具体后端：请到「GPU 后端」页按后端执行「⚡ 测试模型」')">⚡ 测试模型</button>
+                    <div style="display:flex;gap:8px">
+                        <button type="button" class="md-btn md-btn--text" onclick="mdToggleDialog('editModelDialog')">取消</button>
+                        <button type="submit" class="md-btn">保存</button>
+                    </div>
+                </div>
+            </form>
+        </div>
     </div>
 </div>
 
 <script>
-function mdOpenEditModel(id, name, displayName, promptPrice, completionPrice, currency, contextLength, maxOutput, inputTypes, reasoningLevel, enabled) {
-    document.getElementById('editModelId').value = id;
-    document.getElementById('editModelName').value = name;
-    document.getElementById('editDisplayName').value = displayName || '';
-    document.getElementById('editPromptPrice').value = promptPrice !== null ? promptPrice : '';
-    document.getElementById('editCompletionPrice').value = completionPrice !== null ? completionPrice : '';
-    document.getElementById('editCurrency').value = currency || 'CNY';
-    document.getElementById('editContextLength').value = contextLength !== null ? contextLength : '';
-    document.getElementById('editMaxOutput').value = maxOutput !== null ? maxOutput : '';
-    document.getElementById('editInputTypes').value = inputTypes || '';
-    document.getElementById('editReasoningLevel').value = reasoningLevel || '';
-    document.getElementById('editEnabled').checked = enabled;
-    mdToggleDialog('editModelDialog');
-}
+(function () {
+    window.mdEditReasonings = [
+        { label: '关',   value: 'off',     api: '省略' },
+        { label: '极低', value: 'minimal', api: 'minimal' },
+        { label: '低',   value: 'low',     api: 'low' },
+        { label: '中',   value: 'medium',  api: 'medium' },
+        { label: '高',   value: 'high',    api: 'high' },
+        { label: '超高', value: 'xhigh',   api: 'xhigh' },
+        { label: '最大', value: 'max',     api: 'max' }
+    ];
+    window.mdEditState = { input: ['text'], reasoning: 'off' };
+
+    window.mdEditFormatTokens = function (n) {
+        if (n === null || n === undefined || n === '' || isNaN(Number(n))) return '';
+        var v = Number(n);
+        if (v <= 0) return String(v);
+        if (v % 1000000 === 0) return (v / 1000000) + 'M';
+        if (v % 1000 === 0 && v >= 1000) return (v / 1000) + 'K';
+        return String(v);
+    };
+
+    window.mdEditParseTokens = function (raw) {
+        var s = String(raw === null || raw === undefined ? '' : raw).trim().toUpperCase().replace(/[\s_]/g, '');
+        if (!s) return { ok: true, value: '' };
+        var m = /^(\d+(?:\.\d+)?)([KM]?)$/.exec(s);
+        if (!m) return { ok: false, value: '' };
+        var num = Number(m[1]);
+        if (m[2] === 'K') num = num * 1000;
+        else if (m[2] === 'M') num = num * 1000000;
+        var v = Math.round(num);
+        if (!isFinite(v) || v <= 0) return { ok: false, value: '' };
+        return { ok: true, value: String(v) };
+    };
+
+    window.mdEditSyncHeader = function () {
+        var preset = document.getElementById('editContextPreset');
+        var custom = document.getElementById('editContextCustom');
+        var ctxVal = preset.value === 'custom' ? custom.value : preset.value;
+        document.getElementById('editChipContext').textContent = ctxVal ? (mdEditFormatTokens(ctxVal) || '—') : '—';
+        var inp = window.mdEditState.input;
+        document.getElementById('editChipInput').textContent = inp.length > 1 ? '文字+图片' : (inp[0] === 'image' ? '图片' : '文字');
+        var label = '关';
+        for (var i = 0; i < mdEditReasonings.length; i++) {
+            if (mdEditReasonings[i].value === window.mdEditState.reasoning) label = mdEditReasonings[i].label;
+        }
+        var rEl = document.getElementById('editChipReasoning');
+        rEl.textContent = window.mdEditState.reasoning === 'off' ? '关' : ('推理 · ' + label);
+        rEl.className = 'mec-badge' + (window.mdEditState.reasoning === 'off' ? ' mec-badge--off' : ' mec-badge--on');
+        var eEl = document.getElementById('editChipEnabled');
+        var on = document.getElementById('editEnabled').checked;
+        eEl.textContent = on ? '启用' : '停用';
+        eEl.className = 'mec-badge' + (on ? ' mec-badge--on' : ' mec-badge--off');
+    };
+
+    window.mdEditContextChange = function () {
+        var preset = document.getElementById('editContextPreset');
+        var custom = document.getElementById('editContextCustom');
+        custom.style.display = preset.value === 'custom' ? '' : 'none';
+        if (preset.value === 'custom') custom.focus();
+        var val = preset.value === 'custom' ? custom.value : preset.value;
+        document.getElementById('editContextLength').value = val;
+        mdEditSyncHeader();
+    };
+
+    window.mdEditToggleInput = function (kind) {
+        var arr = window.mdEditState.input;
+        var idx = arr.indexOf(kind);
+        if (idx >= 0) arr.splice(idx, 1); else arr.push(kind);
+        arr.sort();
+        document.getElementById('editInputTypes').value = arr.join(',');
+        mdEditRenderInput();
+        mdEditSyncHeader();
+    };
+
+    window.mdEditRenderInput = function () {
+        var btns = document.querySelectorAll('#editModelDialog [data-input]');
+        for (var i = 0; i < btns.length; i++) {
+            var on = window.mdEditState.input.indexOf(btns[i].getAttribute('data-input')) >= 0;
+            btns[i].className = 'mec-chip-btn' + (on ? ' active' : '');
+            btns[i].setAttribute('aria-pressed', on ? 'true' : 'false');
+        }
+    };
+
+    window.mdEditRenderReasoning = function () {
+        var on = document.getElementById('editReasoningToggle').checked;
+        if (!on) window.mdEditState.reasoning = 'off';
+        var chips = document.getElementById('editReasoningChips');
+        var map = document.getElementById('editReasoningMap');
+        chips.innerHTML = '';
+        map.innerHTML = '';
+        for (var i = 0; i < mdEditReasonings.length; i++) {
+            (function (r) {
+                var b = document.createElement('button');
+                b.type = 'button';
+                b.className = 'mec-chip-btn' + (window.mdEditState.reasoning === r.value ? ' active' : '');
+                b.textContent = r.label;
+                b.disabled = !on && r.value !== 'off';
+                b.onclick = function () {
+                    if (!document.getElementById('editReasoningToggle').checked) {
+                        document.getElementById('editReasoningToggle').checked = true;
+                    }
+                    window.mdEditState.reasoning = r.value;
+                    mdEditRenderReasoning();
+                    mdEditSyncHeader();
+                };
+                chips.appendChild(b);
+                var item = document.createElement('span');
+                item.className = 'mec-map-item' + (window.mdEditState.reasoning === r.value ? ' active' : '');
+                var l = document.createElement('span'); l.textContent = r.label;
+                var v = document.createElement('span'); v.className = 'mec-map-val'; v.textContent = r.api;
+                item.appendChild(l); item.appendChild(v);
+                map.appendChild(item);
+            })(mdEditReasonings[i]);
+        }
+        document.getElementById('editReasoningLevel').value = on ? window.mdEditState.reasoning : 'off';
+        mdEditSyncHeader();
+    };
+
+    window.mdEditReasoningToggle = function () {
+        var on = document.getElementById('editReasoningToggle').checked;
+        if (on && window.mdEditState.reasoning === 'off') window.mdEditState.reasoning = 'low';
+        if (!on) window.mdEditState.reasoning = 'off';
+        mdEditRenderReasoning();
+    };
+
+    window.mdEditSubmit = function () {
+        var ctx = document.getElementById('editContextPreset').value === 'custom'
+            ? document.getElementById('editContextCustom').value
+            : document.getElementById('editContextPreset').value;
+        if (ctx !== '' && (isNaN(Number(ctx)) || Number(ctx) < 0)) {
+            mdToast('上下文窗口必须是非负整数');
+            return false;
+        }
+        var out = mdEditParseTokens(document.getElementById('editMaxOutputText').value);
+        if (!out.ok) {
+            mdToast('最大输出格式有误：请用 128K / 1M 或正整数');
+            return false;
+        }
+        document.getElementById('editContextLength').value = ctx;
+        document.getElementById('editMaxOutput').value = out.value;
+        return true;
+    };
+
+    window.mdOpenEditModel = function (id, name, displayName, promptPrice, completionPrice, currency, contextLength, maxOutput, inputTypes, reasoningLevel, enabled) {
+        document.getElementById('editModelId').value = id;
+        document.getElementById('editModelName').value = name;
+        document.getElementById('editModelTitle').textContent = displayName || name;
+        document.getElementById('editDisplayName').value = displayName || '';
+        document.getElementById('editPromptPrice').value = promptPrice !== null ? promptPrice : '';
+        document.getElementById('editCompletionPrice').value = completionPrice !== null ? completionPrice : '';
+        document.getElementById('editCurrency').value = currency || 'CNY';
+        document.getElementById('editEnabled').checked = enabled;
+        document.getElementById('editEnabled').onchange = mdEditSyncHeader;
+
+        var preset = document.getElementById('editContextPreset');
+        var custom = document.getElementById('editContextCustom');
+        var ctxStr = contextLength !== null && contextLength !== undefined ? String(contextLength) : '';
+        var matched = false;
+        for (var i = 0; i < preset.options.length; i++) {
+            if (preset.options[i].value === ctxStr) { matched = true; break; }
+        }
+        if (ctxStr && !matched) { preset.value = 'custom'; custom.value = ctxStr; }
+        else { preset.value = ctxStr; custom.value = ''; }
+        document.getElementById('editContextCustom').style.display = preset.value === 'custom' ? '' : 'none';
+        document.getElementById('editContextLength').value = ctxStr;
+        document.getElementById('editMaxOutputText').value = maxOutput !== null && maxOutput !== undefined ? mdEditFormatTokens(maxOutput) : '';
+
+        var raw = (inputTypes === null || inputTypes === undefined ? '' : String(inputTypes)).toLowerCase();
+        var arr = [];
+        if (raw.indexOf('image') >= 0) arr.push('image');
+        if (raw.indexOf('text') >= 0 || arr.length === 0) arr.push('text');
+        arr.sort();
+        window.mdEditState.input = arr;
+        document.getElementById('editInputTypes').value = arr.join(',');
+        mdEditRenderInput();
+
+        var lv = (reasoningLevel === null || reasoningLevel === undefined ? '' : String(reasoningLevel)).toLowerCase();
+        var known = false;
+        for (var j = 0; j < mdEditReasonings.length; j++) {
+            if (mdEditReasonings[j].value === lv) known = true;
+        }
+        if (!known) lv = 'off';
+        window.mdEditState.reasoning = lv;
+        document.getElementById('editReasoningToggle').checked = (lv !== 'off');
+        mdEditRenderReasoning();
+        mdEditSyncHeader();
+        mdToggleDialog('editModelDialog');
+    };
+})();
 </script>
 @endsection
