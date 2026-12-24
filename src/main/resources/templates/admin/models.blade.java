@@ -194,12 +194,36 @@
                         <input type="hidden" name="inputTypes" value="text">
                     </div>
                 </div>
-                <div class="md-field">
-                    <label class="md-label">推理</label>
-                    <div class="md-check-row" onchange="mdCreateSyncReasoning(this)">
-                        <label class="md-check-chip"><input type="checkbox" class="md-reasoning-cb">推理</label>
-                        <input type="hidden" name="reasoningLevel" value="off">
-                    </div>
+                <div class="md-field md-field--full">
+                            <div class="md-reasoning-block md-dialog-reasoning" data-reasoning-level="" oninput="mdStrengthChanged(this)" onchange="mdStrengthChanged(this)">
+                            <div class="md-reasoning-top">
+                                <label>推理</label>
+                                <label class="md-switch" title="开启或关闭支持的思考强度">
+                                    <input type="checkbox" class="md-reasoning-toggle" oninput="event.stopPropagation()" onchange="event.stopPropagation();mdToggleReasoning(this.closest('.md-reasoning-block'))">
+                                    <span class="md-switch-track"></span>
+                                </label>
+                            </div>
+                            <div class="md-reasoning-sub">支持的思考强度</div>
+                            <div class="md-check-row md-strength-chips">
+                                <label class="md-check-chip"><input type="checkbox" data-strength="off">关</label>
+                                <label class="md-check-chip"><input type="checkbox" data-strength="minimal">极低</label>
+                                <label class="md-check-chip"><input type="checkbox" data-strength="low">低</label>
+                                <label class="md-check-chip"><input type="checkbox" data-strength="medium">中</label>
+                                <label class="md-check-chip"><input type="checkbox" data-strength="high">高</label>
+                                <label class="md-check-chip"><input type="checkbox" data-strength="xhigh">超高</label>
+                                <label class="md-check-chip"><input type="checkbox" data-strength="max">最大</label>
+                            </div>
+                            <div class="md-strength-values">
+                            <div class="md-strength-value-row" data-strength-value="off" style="display:none"><span>关</span><input class="md-input" type="text" value=""  placeholder="省略(空)"></div>
+                            <div class="md-strength-value-row" data-strength-value="minimal" style="display:none"><span>极低</span><input class="md-input" type="text" value="minimal" ></div>
+                            <div class="md-strength-value-row" data-strength-value="low" style="display:none"><span>低</span><input class="md-input" type="text" value="low" ></div>
+                            <div class="md-strength-value-row" data-strength-value="medium" style="display:none"><span>中</span><input class="md-input" type="text" value="medium" ></div>
+                            <div class="md-strength-value-row" data-strength-value="high" style="display:none"><span>高</span><input class="md-input" type="text" value="high" ></div>
+                            <div class="md-strength-value-row" data-strength-value="xhigh" style="display:none"><span>超高</span><input class="md-input" type="text" value="xhigh" ></div>
+                            <div class="md-strength-value-row" data-strength-value="max" style="display:none"><span>最大</span><input class="md-input" type="text" value="max" ></div>
+                            </div>
+                            <input type="hidden" name="reasoningLevel" value="">
+                        </div>
                 </div>
                 <div class="md-field md-field--full">
                     <label class="md-switch">
@@ -302,7 +326,6 @@
             <form method="post" action="/admin/models/update" id="editModelForm" onsubmit="return mdEditSubmit()">
                 <input type="hidden" name="id" id="editModelId">
                 <input type="hidden" name="inputTypes" id="editInputTypes">
-                <input type="hidden" name="reasoningLevel" id="editReasoningLevel">
                 <input type="hidden" name="contextLength" id="editContextLength">
                 <input type="hidden" name="maxOutputTokens" id="editMaxOutput">
                 <div class="mec-grid">
@@ -343,21 +366,38 @@
                     </div>
                 </div>
 
-                <div class="mec-row">
-                    <span class="mec-row-label">推理</span>
-                    <div class="mec-select-group">
-                        <label class="md-check-chip" title="开启或关闭推理档位">
-                            <input type="checkbox" id="editReasoningToggle" onchange="mdEditReasoningToggle()">推理
-                        </label>
-                    </div>
-                </div>
-                <div class="mec-row">
-                    <span class="mec-row-label"></span>
-                    <div class="mec-select-group" id="editReasoningChips"></div>
-                </div>
                 <div class="mec-row" style="margin-bottom:12px">
-                    <span class="mec-row-label">接口取值</span>
-                    <div class="mec-map" id="editReasoningMap"></div>
+                    <span class="mec-row-label">推理</span>
+                    <div class="mec-select-group" style="flex:1">
+                        <div class="md-reasoning-block md-edit-reasoning" id="editReasoningBlock" data-reasoning-level="" oninput="mdStrengthChanged(this)" onchange="mdStrengthChanged(this)">
+                            <div class="md-reasoning-top">
+                                <label class="md-switch" title="开启或关闭支持的思考强度">
+                                    <input type="checkbox" class="md-reasoning-toggle" oninput="event.stopPropagation()" onchange="event.stopPropagation();mdToggleReasoning(this.closest('.md-reasoning-block'))">
+                                    <span class="md-switch-track"></span>
+                                </label>
+                            </div>
+                            <div class="md-reasoning-sub">支持的思考强度</div>
+                            <div class="md-check-row md-strength-chips">
+                                <label class="md-check-chip"><input type="checkbox" data-strength="off">关</label>
+                                <label class="md-check-chip"><input type="checkbox" data-strength="minimal">极低</label>
+                                <label class="md-check-chip"><input type="checkbox" data-strength="low">低</label>
+                                <label class="md-check-chip"><input type="checkbox" data-strength="medium">中</label>
+                                <label class="md-check-chip"><input type="checkbox" data-strength="high">高</label>
+                                <label class="md-check-chip"><input type="checkbox" data-strength="xhigh">超高</label>
+                                <label class="md-check-chip"><input type="checkbox" data-strength="max">最大</label>
+                            </div>
+                            <div class="md-strength-values">
+                            <div class="md-strength-value-row" data-strength-value="off" style="display:none"><span>关</span><input class="md-input" type="text" value=""  placeholder="省略(空)"></div>
+                            <div class="md-strength-value-row" data-strength-value="minimal" style="display:none"><span>极低</span><input class="md-input" type="text" value="minimal" ></div>
+                            <div class="md-strength-value-row" data-strength-value="low" style="display:none"><span>低</span><input class="md-input" type="text" value="low" ></div>
+                            <div class="md-strength-value-row" data-strength-value="medium" style="display:none"><span>中</span><input class="md-input" type="text" value="medium" ></div>
+                            <div class="md-strength-value-row" data-strength-value="high" style="display:none"><span>高</span><input class="md-input" type="text" value="high" ></div>
+                            <div class="md-strength-value-row" data-strength-value="xhigh" style="display:none"><span>超高</span><input class="md-input" type="text" value="xhigh" ></div>
+                            <div class="md-strength-value-row" data-strength-value="max" style="display:none"><span>最大</span><input class="md-input" type="text" value="max" ></div>
+                            </div>
+                            <input type="hidden" name="reasoningLevel" id="editReasoningLevel" value="">
+                        </div>
+                    </div>
                 </div>
 
                 <details class="mec-secondary">
@@ -411,11 +451,6 @@
         row.querySelector('input[name="inputTypes"]').value = picked.join(',');
     };
 
-    window.mdCreateSyncReasoning = function (row) {
-        var cb = row.querySelector('.md-reasoning-cb');
-        row.querySelector('input[name="reasoningLevel"]').value = cb.checked ? 'medium' : 'off';
-    };
-
     window.mdEditReasonings = [
         { label: '关',   value: 'off',     api: '省略' },
         { label: '极低', value: 'minimal', api: 'minimal' },
@@ -456,13 +491,16 @@
         document.getElementById('editChipContext').textContent = ctxVal ? (mdEditFormatTokens(ctxVal) || '—') : '—';
         var inp = window.mdEditState.input;
         document.getElementById('editChipInput').textContent = inp.length > 1 ? '文字+图片' : (inp[0] === 'image' ? '图片' : '文字');
-        var label = '关';
+        var rVal = String(document.getElementById('editReasoningLevel').value || '').trim().toLowerCase();
+        var rTokens = rVal ? rVal.split(/[,，\s]+/).filter(Boolean) : [];
+        var labels = [];
         for (var i = 0; i < mdEditReasonings.length; i++) {
-            if (mdEditReasonings[i].value === window.mdEditState.reasoning) label = mdEditReasonings[i].label;
+            if (rTokens.indexOf(mdEditReasonings[i].value) >= 0) labels.push(mdEditReasonings[i].label);
         }
+        if (!labels.length && rTokens.length) labels = rTokens;
         var rEl = document.getElementById('editChipReasoning');
-        rEl.textContent = window.mdEditState.reasoning === 'off' ? '关' : ('推理 · ' + label);
-        rEl.className = 'mec-badge' + (window.mdEditState.reasoning === 'off' ? ' mec-badge--off' : ' mec-badge--on');
+        rEl.textContent = labels.length ? ('推理 · ' + labels.join('/')) : '关';
+        rEl.className = 'mec-badge' + (labels.length ? ' mec-badge--on' : ' mec-badge--off');
         var eEl = document.getElementById('editChipEnabled');
         var on = document.getElementById('editEnabled').checked;
         eEl.textContent = on ? '启用' : '停用';
@@ -494,48 +532,6 @@
         for (var i = 0; i < cbs.length; i++) {
             cbs[i].checked = window.mdEditState.input.indexOf(cbs[i].getAttribute('data-input')) >= 0;
         }
-    };
-
-    window.mdEditRenderReasoning = function () {
-        var on = document.getElementById('editReasoningToggle').checked;
-        if (!on) window.mdEditState.reasoning = 'off';
-        var chips = document.getElementById('editReasoningChips');
-        var map = document.getElementById('editReasoningMap');
-        chips.innerHTML = '';
-        map.innerHTML = '';
-        for (var i = 0; i < mdEditReasonings.length; i++) {
-            (function (r) {
-                var b = document.createElement('button');
-                b.type = 'button';
-                b.className = 'mec-chip-btn' + (window.mdEditState.reasoning === r.value ? ' active' : '');
-                b.textContent = r.label;
-                b.disabled = !on && r.value !== 'off';
-                b.onclick = function () {
-                    if (!document.getElementById('editReasoningToggle').checked) {
-                        document.getElementById('editReasoningToggle').checked = true;
-                    }
-                    window.mdEditState.reasoning = r.value;
-                    mdEditRenderReasoning();
-                    mdEditSyncHeader();
-                };
-                chips.appendChild(b);
-                var item = document.createElement('span');
-                item.className = 'mec-map-item' + (window.mdEditState.reasoning === r.value ? ' active' : '');
-                var l = document.createElement('span'); l.textContent = r.label;
-                var v = document.createElement('span'); v.className = 'mec-map-val'; v.textContent = r.api;
-                item.appendChild(l); item.appendChild(v);
-                map.appendChild(item);
-            })(mdEditReasonings[i]);
-        }
-        document.getElementById('editReasoningLevel').value = on ? window.mdEditState.reasoning : 'off';
-        mdEditSyncHeader();
-    };
-
-    window.mdEditReasoningToggle = function () {
-        var on = document.getElementById('editReasoningToggle').checked;
-        if (on && window.mdEditState.reasoning === 'off') window.mdEditState.reasoning = 'medium';
-        if (!on) window.mdEditState.reasoning = 'off';
-        mdEditRenderReasoning();
     };
 
     window.mdEditSubmit = function () {
@@ -590,14 +586,9 @@
         mdEditRenderInput();
 
         var lv = (reasoningLevel === null || reasoningLevel === undefined ? '' : String(reasoningLevel)).toLowerCase();
-        var known = false;
-        for (var j = 0; j < mdEditReasonings.length; j++) {
-            if (mdEditReasonings[j].value === lv) known = true;
-        }
-        if (!known) lv = 'off';
-        window.mdEditState.reasoning = lv;
-        document.getElementById('editReasoningToggle').checked = (lv !== 'off');
-        mdEditRenderReasoning();
+        var block = document.getElementById('editReasoningBlock');
+        block.setAttribute('data-reasoning-level', lv);
+        window.mdInitReasoningBlock(block);
         mdEditSyncHeader();
         mdToggleDialog('editModelDialog');
     };

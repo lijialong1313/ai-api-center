@@ -196,13 +196,35 @@
                                 <input type="hidden" name="inputTypes" value="{{ $m->getInputTypes() }}">
                             </div>
                         </div>
-                        <div class="md-field">
-                            <label>推理</label>
-                            <div class="md-check-row md-card-reasoning" data-reasoning="{{ $m->getReasoningLevel() }}" onchange="mdSyncCardReasoning(this)">
-                                <label class="md-check-chip"><input type="checkbox" class="md-reasoning-cb">推理</label>
-                                <span class="md-chip md-chip--warn" data-reasoning-level style="display:none"></span>
-                                <input type="hidden" name="reasoningLevel" value="{{ $m->getReasoningLevel() }}">
+                        <div class="md-field md-field--full">
+                            <div class="md-reasoning-block " data-reasoning-level="{{ $m->getReasoningLevel() }}" oninput="mdStrengthChanged(this)" onchange="mdStrengthChanged(this)">
+                            <div class="md-reasoning-top">
+                                <label>推理</label>
+                                <label class="md-switch" title="开启或关闭支持的思考强度">
+                                    <input type="checkbox" class="md-reasoning-toggle" oninput="event.stopPropagation()" onchange="event.stopPropagation();mdToggleReasoning(this.closest('.md-reasoning-block'))">
+                                    <span class="md-switch-track"></span>
+                                </label>
                             </div>
+                            <div class="md-reasoning-sub">支持的思考强度</div>
+                            <div class="md-check-row md-strength-chips">
+                                <label class="md-check-chip"><input type="checkbox" data-strength="off">关</label>
+                                <label class="md-check-chip"><input type="checkbox" data-strength="minimal">极低</label>
+                                <label class="md-check-chip"><input type="checkbox" data-strength="low">低</label>
+                                <label class="md-check-chip"><input type="checkbox" data-strength="medium">中</label>
+                                <label class="md-check-chip"><input type="checkbox" data-strength="high">高</label>
+                                <label class="md-check-chip"><input type="checkbox" data-strength="xhigh">超高</label>
+                                <label class="md-check-chip"><input type="checkbox" data-strength="max">最大</label>
+                            </div>
+                            <div class="md-strength-values">
+                            <div class="md-strength-value-row" data-strength-value="off" style="display:none"><span>关</span><input class="md-input" type="text" value=""  placeholder="省略(空)"></div>
+                            <div class="md-strength-value-row" data-strength-value="minimal" style="display:none"><span>极低</span><input class="md-input" type="text" value="minimal" ></div>
+                            <div class="md-strength-value-row" data-strength-value="low" style="display:none"><span>低</span><input class="md-input" type="text" value="low" ></div>
+                            <div class="md-strength-value-row" data-strength-value="medium" style="display:none"><span>中</span><input class="md-input" type="text" value="medium" ></div>
+                            <div class="md-strength-value-row" data-strength-value="high" style="display:none"><span>高</span><input class="md-input" type="text" value="high" ></div>
+                            <div class="md-strength-value-row" data-strength-value="xhigh" style="display:none"><span>超高</span><input class="md-input" type="text" value="xhigh" ></div>
+                            <div class="md-strength-value-row" data-strength-value="max" style="display:none"><span>最大</span><input class="md-input" type="text" value="max" ></div>
+                            </div>
+                            <input type="hidden" name="reasoningLevel" value="{{ $m->getReasoningLevel() }}">
                         </div>
                     </div>
                     <div class="md-dialog-actions" style="margin-top:8px">
@@ -595,7 +617,7 @@
         if (!added) mdToast('模型 ID 已在列表中');
     };
 
-    // 页面初始化：既有配置回填到文本/图片、推理复选框
+    // 页面初始化：既有配置回填到文本/图片（思考强度由 layout 共享组件初始化）
     document.querySelectorAll('.md-card-input-types').forEach(function (row) {
         var types = String(row.getAttribute('data-types') || '').toLowerCase().split(/[,，\s]+/).filter(Boolean);
         if (!types.length) types = ['text'];
@@ -603,41 +625,6 @@
             c.checked = types.indexOf(c.value) >= 0;
         });
     });
-    document.querySelectorAll('.md-card-reasoning').forEach(function (row) {
-        var v = String(row.getAttribute('data-reasoning') || '').toLowerCase();
-        var on = v !== '' && v !== 'off';
-        row.querySelector('.md-reasoning-cb').checked = on;
-        var label = row.querySelector('[data-reasoning-level]');
-        label.textContent = on ? v : '';
-        label.style.display = on ? '' : 'none';
-    });
-
-    // 服务商卡片配置区：文本/图片复选框 -> inputTypes 逗号串
-    window.mdSyncCardInputTypes = function (row) {
-        var cbs = row.querySelectorAll('input[type="checkbox"]');
-        var picked = [];
-        cbs.forEach(function (c) { if (c.checked) picked.push(c.value); });
-        if (!picked.length) { cbs[0].checked = true; picked = ['text']; }
-        row.querySelector('input[name="inputTypes"]').value = picked.join(',');
-    };
-
-    // 服务商卡片配置区：推理复选框 -> reasoningLevel（取消写 off，勾选保留原值或默认 medium）
-    window.mdSyncCardReasoning = function (row) {
-        var cb = row.querySelector('.md-reasoning-cb');
-        var hidden = row.querySelector('input[name="reasoningLevel"]');
-        var label = row.querySelector('[data-reasoning-level]');
-        if (cb.checked) {
-            var v = hidden.value;
-            if (!v || v === 'off') v = 'medium';
-            hidden.value = v;
-            label.textContent = v;
-            label.style.display = '';
-        } else {
-            hidden.value = 'off';
-            label.style.display = 'none';
-        }
-    };
-
     // 卡片「测试」：对主模型发最小补全验证连通
     window.mdTestBackend = function (backendId) {
         mdToast('测试中…');

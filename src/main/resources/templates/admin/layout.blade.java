@@ -220,6 +220,18 @@
         .md-inline-add { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0 4px; }
         .md-inline-add .md-input { flex: 1; min-width: 180px; height: 32px; padding: 0 12px; font-size: 13px; }
 
+        /* ---------- 支持的思考强度（推理总开关 + 7 档复选 + 可编辑接口取值） ---------- */
+        .md-reasoning-block { display: flex; flex-direction: column; gap: 6px; }
+        .md-reasoning-top { display: flex; align-items: center; gap: 10px; }
+        .md-reasoning-top label:first-child { font-size: 13px; font-weight: 600; color: var(--md-on-surface-variant); }
+        .md-reasoning-sub { font-size: 12px; font-weight: 600; color: var(--md-on-surface-variant); margin-top: 2px; }
+        .md-strength-values { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 6px 10px; margin-top: 2px; }
+        .md-strength-value-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--md-on-surface-variant); }
+        .md-strength-value-row > span { width: 34px; flex: none; text-align: right; }
+        .md-strength-value-row .md-input { height: 30px; padding: 0 9px; font-size: 12px; flex: 1; min-width: 0; }
+        .md-reasoning-block.is-off .md-strength-chips,
+        .md-reasoning-block.is-off .md-strength-values { opacity: .55; }
+
         /* ---------- 状态芯片 ---------- */
         .md-chip {
             display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px;
@@ -559,6 +571,95 @@
             }
         }
     });
+
+
+    // ============ 支持的思考强度：7 档多选复选 + 接口取值（对齐 127 口径） ============
+    // 隐藏域 reasoningLevel = 选中强度对应的接口取值逗号串；仅选「关」提交 off；关闭/全不选提交空串清空。
+    window.mdStrengthDefs = [
+        { key: 'off',     label: '关',   api: '' },
+        { key: 'minimal', label: '极低', api: 'minimal' },
+        { key: 'low',     label: '低',   api: 'low' },
+        { key: 'medium',  label: '中',   api: 'medium' },
+        { key: 'high',    label: '高',   api: 'high' },
+        { key: 'xhigh',   label: '超高', api: 'xhigh' },
+        { key: 'max',     label: '最大', api: 'max' }
+    ];
+
+    window.mdSyncReasoningBlock = function (el) {
+        if (!el) return;
+        var toggle = el.querySelector('.md-reasoning-toggle');
+        var hidden = el.querySelector('input[name="reasoningLevel"]');
+        var on = !!(toggle && toggle.checked);
+        el.classList.toggle('is-off', !on);
+        var tokens = [];
+        window.mdStrengthDefs.forEach(function (d) {
+            var cb = el.querySelector('[data-strength="' + d.key + '"]');
+            var row = el.querySelector('[data-strength-value="' + d.key + '"]');
+            var active = on && cb && cb.checked;
+            if (row) row.style.display = (active || d.key === 'off') ? '' : 'none';
+            if (active) {
+                var v = row ? String(row.querySelector('input').value || '').trim() : '';
+                tokens.push(d.key === 'off' ? (v || 'off') : (v || d.api || d.key));
+            }
+        });
+        if (hidden) hidden.value = tokens.join(',');
+        if (typeof window.mdEditSyncHeader === 'function' && el.id === 'editReasoningBlock') window.mdEditSyncHeader();
+    };
+
+    window.mdInitReasoningBlock = function (el) {
+        if (!el) return;
+        var raw = String(el.getAttribute('data-reasoning-level') || '').trim().toLowerCase();
+        window.mdStrengthDefs.forEach(function (d) {
+            var row = el.querySelector('[data-strength-value="' + d.key + '"]');
+            if (row) {
+                var inp = row.querySelector('input');
+                if (inp && inp.value === '' && d.api) inp.value = d.api;
+            }
+            var cb = el.querySelector('[data-strength="' + d.key + '"]');
+            if (cb) cb.checked = false;
+        });
+        var toks = raw ? raw.split(/[,，\s]+/).filter(Boolean) : [];
+        toks.forEach(function (t) {
+            var hit = null;
+            window.mdStrengthDefs.forEach(function (d) {
+                if (d.key === t) hit = d.key;
+                var row = el.querySelector('[data-strength-value="' + d.key + '"]');
+                if (row && String(row.querySelector('input').value || '').trim() === t) hit = d.key;
+            });
+            if (hit) {
+                var cb = el.querySelector('[data-strength="' + hit + '"]');
+                if (cb) cb.checked = true;
+            }
+        });
+        var toggle = el.querySelector('.md-reasoning-toggle');
+        if (toggle) toggle.checked = !!el.querySelector('[data-strength]:checked');
+        window.mdSyncReasoningBlock(el);
+    };
+
+    document.addEventListener('DOMContentLoaded', function () {
+        document.querySelectorAll('.md-reasoning-block').forEach(function (el) {
+            window.mdInitReasoningBlock(el);
+        });
+    });
+
+    // 强度复选变化：勾了任一档但总开关未开时自动打开总开关
+    window.mdStrengthChanged = function (el) {
+        var toggle = el.querySelector('.md-reasoning-toggle');
+        if (toggle && !toggle.checked && el.querySelector('[data-strength]:checked')) toggle.checked = true;
+        window.mdSyncReasoningBlock(el);
+    };
+
+    // 总开关切换：关→清空勾选并提交空串；开→无选中时默认「中」
+    window.mdToggleReasoning = function (el) {
+        var toggle = el.querySelector('.md-reasoning-toggle');
+        if (!toggle.checked) {
+            el.querySelectorAll('[data-strength]').forEach(function (cb) { cb.checked = false; });
+        } else if (!el.querySelector('[data-strength]:checked')) {
+            var mid = el.querySelector('[data-strength="medium"]');
+            if (mid) mid.checked = true;
+        }
+        window.mdSyncReasoningBlock(el);
+    };
 
     var fm = document.body.getAttribute('data-flash-message');
     if (fm) window.mdToast(fm);
