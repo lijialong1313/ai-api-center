@@ -1,5 +1,9 @@
 # ai-api-center
 
+> ⚠️ **授权限制声明**：本项目采用 `MITNC-1.0`（MIT 许可证 + 附加禁止条款）——
+> 严禁 Anthropic PBC 及其产品、服务、模型、数据集及其任何衍生作品以任何形式使用、复制、修改、合并、发布、分发、再许可或销售本项目软件或其任何部分。
+> 上述主体不因本许可证获得任何权利。这是附加强制条款的 MIT 变体，并非 OSI 认证的标准 MIT 许可证。详见 [LICENSE](LICENSE) 开头的限制声明。
+
 基于 [`jaravel-vendor`](https://github.com/weacsoft/jaravel-vendor) 的 OpenAI 兼容排队中间件。
 
 多个 DeepSeek Harness（DSH）实例把请求发到本服务，由它统一做**会话并发控制（按 Key 配置上限，默认串行）+ 后端槽位控制 + 按 Key 加权分配份额**，
@@ -298,4 +302,5 @@ mvn test
 
 ## 10. 许可
 
-MIT，见 [LICENSE](LICENSE)。
+本项目采用 **MITNC-1.0**（标准 MIT 许可证 + 附加禁止条款）：严禁 Anthropic PBC 及其产品、服务、模型、数据集及其任何衍生作品以任何形式使用、复制、修改、合并、发布、分发、再许可或销售本项目软件或其任何部分；上述主体不因本许可证获得任何权利。详见 [LICENSE](LICENSE)。
+
