@@ -117,9 +117,45 @@ class BackendSmokeTest {
         assertThat(result.detail()).contains("回复：OK");
         assertThat(result.detail()).contains("ms");
         assertThat(receivedBody.get()).contains("请只回复 OK");
-        assertThat(receivedBody.get()).contains("\"max_tokens\":16");
+        assertThat(receivedBody.get()).contains("\"max_tokens\":256");
         assertThat(receivedBody.get()).contains("\"stream\":false");
         assertThat(receivedAuth.get()).isEqualTo("Bearer smoke-test-key");
+    }
+
+    @Test
+    @DisplayName("smokeTest：推理模型需足够 max_tokens，预算不足时 content 为空属假阴性（qwen4 回归）")
+    void smokeTestReasoningModelNeedsEnoughMaxTokens() {
+        upstream.createContext("/v1/chat/completions", exchange -> {
+            String req;
+            try (InputStream is = exchange.getRequestBody()) {
+                req = new String(is.readAllBytes(), StandardCharsets.UTF_8);
+            }
+            receivedBody.set(req);
+            // 模拟 qwen4：思考过程先占满 16 token，预算 >= 256 才输出正文 OK
+            int budget = Integer.parseInt(req.replaceAll(".*\"max_tokens\":(\\d+).*", "$1"));
+            String resp = budget < 256
+                    ? "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":null},"
+                      + "\"finish_reason\":\"length\"}],\"usage\":{\"completion_tokens\":"
+                      + budget + ",\"completion_tokens_details\":{\"reasoning_tokens\":" + budget + "}}}"
+                    : "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"OK\"},"
+                      + "\"finish_reason\":\"stop\"}],\"usage\":{\"completion_tokens\":19,"
+                      + "\"completion_tokens_details\":{\"reasoning_tokens\":16}}}";
+            byte[] bytes = resp.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(bytes);
+            }
+        });
+        upstream.start();
+        BackendPoolService service = new BackendPoolService(null);
+
+        BackendPoolService.ModelTestResult result = service.smokeTest(pool(), "qwen4-35b-a3b");
+
+        assertThat(result.ok()).isTrue();
+        assertThat(result.status()).isEqualTo(200);
+        assertThat(result.detail()).contains("回复：OK");
+        assertThat(receivedBody.get()).contains("\"max_tokens\":256");
     }
 
     @Test
@@ -188,7 +224,7 @@ class BackendSmokeTest {
         assertThat(receivedH2Settings.get()).isNull();
         // 请求体必须完整到达（Content-Length 形态，非 chunked 升级帧）
         assertThat(receivedBody.get()).contains("\"model\":\"qwen-test\"");
-        assertThat(receivedBody.get()).contains("\"max_tokens\":16");
+        assertThat(receivedBody.get()).contains("\"max_tokens\":256");
     }
 
     @Test

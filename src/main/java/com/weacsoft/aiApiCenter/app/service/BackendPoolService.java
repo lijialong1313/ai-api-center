@@ -385,7 +385,9 @@ public class BackendPoolService {
             node.put("model", modelName.trim());
             node.putArray("messages").addObject()
                     .put("role", "user").put("content", "请只回复 OK");
-            node.put("max_tokens", 16);
+            // qwen4 等推理模型会把输出预算先耗在 reasoning_tokens 上：16 token 时
+            // content 为空、造成 HTTP 200 假阴性；给足 256 以容纳思考+「OK」回复。
+            node.put("max_tokens", 256);
             node.put("stream", false);
             payload = node.toString();
         } catch (Exception e) {
