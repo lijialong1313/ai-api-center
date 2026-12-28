@@ -362,7 +362,7 @@
                         @endif
                         <div style="display:flex;align-items:center;gap:6px">
                             <input class="md-input" type="password" name="apiKey" id="backendApiKeyEdit-{{ $backend->getId() }}"
-                                   placeholder="@if($backend->hasApiKey())留空保持不变，输入新值覆盖@else未设置，可填入@endif" autocomplete="new-password" style="flex:1">
+                                   placeholder="{{ $backend->hasApiKey() ? '留空保持不变，输入新值覆盖' : '未设置，可填入' }}" autocomplete="new-password" style="flex:1">
                             <button type="button" class="md-icon-btn md-icon-btn--sm" title="显示 / 隐藏" aria-label="显示或隐藏上游 API Key"
                                     onclick="mdToggleSecret('backendApiKeyEdit-{{ $backend->getId() }}', this)">
                                 <svg class="md-eye-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg>
