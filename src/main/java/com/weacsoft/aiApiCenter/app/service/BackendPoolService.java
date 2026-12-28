@@ -754,18 +754,33 @@ public class BackendPoolService {
         return DiscoveryResult.success(names, ctx);
     }
 
-    /** 把发现结果回填到实体（models_json / context_length）。 */
+    /**
+     * 把发现结果回填到实体（models_json / context_length）。
+     * <p>
+     * 模型清单按「保留既有 + 追加新发现」合并，绝不覆盖用户手工编辑的模型项；
+     * 健康检查顺带发现、显式「获取模型」都遵循这一语义（W160）。
+     */
     private void applyDiscovery(BackendPool pool, List<String> names, Integer ctx) {
         if (names == null || names.isEmpty()) {
             return;
         }
-        pool.setModelsJson(ModelNameList.toJson(names));
+        List<String> merged = new java.util.ArrayList<>(ModelNameList.parse(pool.getModelsJson()));
+        for (String name : names) {
+            if (name == null || name.isBlank()) {
+                continue;
+            }
+            String t = name.trim();
+            if (merged.stream().noneMatch(m -> m != null && m.equalsIgnoreCase(t))) {
+                merged.add(t);
+            }
+        }
+        pool.setModelsJson(ModelNameList.toJson(merged));
         if (ctx != null && ctx > 0) {
             pool.setContextLength(ctx);
         }
         pool.save();
-        log.info("[backend] 模型自动发现: backendId={}, models={}, contextLength={}",
-                pool.getBackendId(), names, ctx);
+        log.info("[backend] 模型自动发现(合并): backendId={}, models={}, contextLength={}",
+                pool.getBackendId(), merged, ctx);
     }
 
     /**

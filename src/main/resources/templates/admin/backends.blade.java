@@ -54,8 +54,8 @@
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>
                 </button>
             </form>
-            <button type="button" class="md-icon-btn md-icon-btn--sm" title="编辑服务商" aria-label="编辑服务商"
-                    onclick="mdToggleDialog('editBackendDialog-{{ $backend->getId() }}')">
+            <button type="button" class="md-btn md-btn--sm" title="编辑服务商（含容量/权重与模型清单）" aria-label="编辑服务商"
+                    onclick="mdToggleDialog('editBackendDialog-{{ $backend->getId() }}')">✎ 编辑后端/模型
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
             </button>
         </div>
@@ -126,6 +126,7 @@
             <span style="flex:1"></span>
             {{-- 「获取模型列表」弹窗探测上游清单并追加；discover-models 保留为等价入口（测试/脚本用） --}}
             <button type="button" class="md-btn md-btn--sm" data-discover-url="/admin/backends/discover-models/{{ $backend->getId() }}" onclick="mdOpenFetchModels({{ $backend->getId() }}, this)">⟳ 获取模型列表</button>
+            <button type="button" class="md-btn md-btn--sm" title="手工编辑模型清单与容量/权重" onclick="mdToggleDialog('editBackendDialog-{{ $backend->getId() }}')">✎ 手工编辑模型</button>
             <span class="md-existing-models" data-existing="{{ $backend->getModelsJson() }}" hidden></span>
         </div>
         <div class="md-inline-add">
@@ -346,7 +347,7 @@
                         <input class="md-input" type="text" name="baseUrl" value="{{ $backend->getBaseUrl() }}">
                     </div>
                     <div class="md-field">
-                        <label>容量</label>
+                        <label>容量（槽位权重）</label>
                         <input class="md-input" type="number" name="capacity" value="{{ $backend->getCapacity() }}" min="1" max="64">
                         <div class="md-hint">最大在途槽位；单并发后端（max_num_seqs=1）填 1</div>
                     </div>
@@ -390,9 +391,9 @@
                         </select>
                     </div>
                     <div class="md-field md-field--full">
-                        <label>模型清单（models_json）</label>
+                        <label>手工编辑模型清单</label>
                         <input class="md-input" type="text" name="models" value="{{ $backend->getModelsJson() }}" placeholder='["qwen3.8-27b"]'>
-                        <div class="md-hint">该后端承载的模型名（JSON 数组）；点列表里的「获取模型」可自动发现并回填</div>
+                        <div class="md-hint">该后端承载的模型名：JSON 数组（如 ["qwen3.8-27b"]）或逗号分隔名串；留空=不改，填 [] 清空清单。「获取模型列表」仅追加候选，不覆盖此处手填内容</div>
                     </div>
                 </div>
             </div>

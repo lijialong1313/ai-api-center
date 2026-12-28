@@ -357,6 +357,32 @@ public class AdminController {
         String apiKey = request.input("clearApiKey") != null
                 ? ""
                 : request.input("apiKey");
+        // 手工编辑模型清单：编辑对话框的 models 字段（JSON 数组或逗号分隔名串）在此保存。
+        // 留空 = 不改（null）；显式 [] = 清空清单；与「获取模型列表」的追加语义互不覆盖。
+        List<String> models = null;
+        String rawModels = request.input("models");
+        if (rawModels != null && !rawModels.isBlank()) {
+            String trimmed = rawModels.trim();
+            if (trimmed.startsWith("[")) {
+                try {
+                    com.fasterxml.jackson.databind.JsonNode arr =
+                            new com.fasterxml.jackson.databind.ObjectMapper().readTree(trimmed);
+                    if (arr == null || !arr.isArray()) {
+                        return ResponseBuilder.error(400, "models 必须是 JSON 数组或逗号分隔的模型名");
+                    }
+                    models = new java.util.ArrayList<>();
+                    for (com.fasterxml.jackson.databind.JsonNode item : arr) {
+                        if (item != null && item.isTextual() && !item.asText().isBlank()) {
+                            models.add(item.asText().trim());
+                        }
+                    }
+                } catch (Exception e) {
+                    return ResponseBuilder.error(400, "models JSON 解析失败：" + e.getMessage());
+                }
+            } else {
+                models = com.weacsoft.aiApiCenter.app.service.ModelNameList.parseDelimited(trimmed);
+            }
+        }
         backendPoolService.update(
                 id,
                 request.input("name"),
@@ -367,8 +393,7 @@ public class AdminController {
                 apiKey,
                 request.input("defaultModel"),
                 minLevel,
-                // 模型清单不在本表单改（走「获取模型列表 / 移除」），null=不改
-                (java.util.List<String>) null,
+                models,
                 request.input("protocol")
         );
         return ResponseBuilder.redirect("/admin/backends?message=" + urlEncode("后端已更新"));

@@ -403,6 +403,107 @@ class BugBatch20261224Test {
         assertThat(saved.getReasoningLevel()).isNull();
     }
 
+    // ==================== 8. 手工编辑模型清单（编辑对话框保存） ====================
+
+    @Test
+    @DisplayName("⑧ /admin/backends/update 保存手工编辑 models（JSON 数组/逗号分隔/[] 清空/留空不改），且不覆盖 capacity 权重")
+    void updateBackendSavesManuallyEditedModelsAndPreservesCapacity() throws Exception {
+        String backendId = "w160-manual-" + Long.toHexString(System.nanoTime());
+        Long id = createBackend(backendId);
+        // 设一个非默认容量（用户所谓「权重」），验证编辑对话框提交不把它冲掉
+        BackendPool reloaded = BackendPool.findById(id);
+        reloaded.setCapacity(4);
+        reloaded.save();
+
+        // ① JSON 数组保存
+        mockMvc.perform(post("/admin/backends/update")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("id", String.valueOf(id))
+                        .param("capacity", "4")
+                        .param("models", "[\"manual-a\",\"manual-b\"]"))
+                .andExpect(status().is3xxRedirection());
+        assertThat(com.weacsoft.aiApiCenter.app.service.ModelNameList.parse(
+                BackendPool.findById(id).getModelsJson())).containsExactly("manual-a", "manual-b");
+        assertThat(BackendPool.findById(id).getCapacity()).isEqualTo(4);
+
+        // ② 逗号分隔名串同样支持（覆盖为手工清单；「获取模型列表」走另一接口追加，互不覆盖）
+        mockMvc.perform(post("/admin/backends/update")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("id", String.valueOf(id))
+                        .param("capacity", "4")
+                        .param("models", "manual-c, manual-d"))
+                .andExpect(status().is3xxRedirection());
+        assertThat(com.weacsoft.aiApiCenter.app.service.ModelNameList.parse(
+                BackendPool.findById(id).getModelsJson())).containsExactly("manual-c", "manual-d");
+        assertThat(BackendPool.findById(id).getCapacity()).isEqualTo(4);
+
+        // ③ 留空（nullEmpty 转 null）不改清单、不改容量
+        mockMvc.perform(post("/admin/backends/update")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("id", String.valueOf(id))
+                        .param("models", ""))
+                .andExpect(status().is3xxRedirection());
+        assertThat(com.weacsoft.aiApiCenter.app.service.ModelNameList.parse(
+                BackendPool.findById(id).getModelsJson())).containsExactly("manual-c", "manual-d");
+        assertThat(BackendPool.findById(id).getCapacity()).isEqualTo(4);
+
+        // ④ 获取模型列表走 update-models 追加，保留手填条目
+        mockMvc.perform(post("/admin/backends/update-models")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("id", String.valueOf(id))
+                        .param("models", "manual-c, discovered-e"))
+                .andExpect(status().isOk());
+        assertThat(com.weacsoft.aiApiCenter.app.service.ModelNameList.parse(
+                BackendPool.findById(id).getModelsJson())).containsExactly("manual-c", "manual-d", "discovered-e");
+
+        // ⑤ 显式 [] 清空清单
+        mockMvc.perform(post("/admin/backends/update")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("id", String.valueOf(id))
+                        .param("models", "[]"))
+                .andExpect(status().is3xxRedirection());
+        assertThat(com.weacsoft.aiApiCenter.app.service.ModelNameList.parse(
+                BackendPool.findById(id).getModelsJson())).isEmpty();
+        assertThat(BackendPool.findById(id).getCapacity()).isEqualTo(4);
+    }
+
+    @Test
+    @DisplayName("⑨ 健康检查自动发现只合并不覆盖：手工编辑的模型项与 capacity 权重不被抹掉")
+    void healthCheckDiscoveryMergesInsteadOfOverwritingManualModels() throws Exception {
+        Long id = createBackend("w160-hc-" + Long.toHexString(System.nanoTime()));
+        BackendPool reloaded = BackendPool.findById(id);
+        reloaded.setCapacity(4);
+        reloaded.setModelsJson("[\"manual-custom-model\"]");
+        reloaded.save();
+
+        upstream = com.sun.net.httpserver.HttpServer.create(new InetSocketAddress("127.0.0.1", freePort()), 0);
+        upstream.createContext("/health", ex -> {
+            byte[] b = "ok".getBytes(StandardCharsets.UTF_8);
+            ex.sendResponseHeaders(200, b.length);
+            try (OutputStream os = ex.getResponseBody()) { os.write(b); }
+        });
+        upstream.createContext("/v1/models", ex -> {
+            byte[] b = "{\"object\":\"list\",\"data\":[{\"id\":\"qwen4-35b-a3b\"},{\"id\":\"manual-custom-model\"}]}"
+                    .getBytes(StandardCharsets.UTF_8);
+            ex.getResponseHeaders().add("Content-Type", "application/json");
+            ex.sendResponseHeaders(200, b.length);
+            try (OutputStream os = ex.getResponseBody()) { os.write(b); }
+        });
+        upstream.start();
+        BackendPool p = BackendPool.findById(id);
+        p.setBaseUrl("http://127.0.0.1:" + upstream.getAddress().getPort());
+        p.save();
+
+        mockMvc.perform(post("/admin/backends/health-check")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("id", String.valueOf(id)))
+                .andExpect(status().is3xxRedirection());
+        BackendPool after = BackendPool.findById(id);
+        assertThat(com.weacsoft.aiApiCenter.app.service.ModelNameList.parse(after.getModelsJson()))
+                .containsExactly("manual-custom-model", "qwen4-35b-a3b");
+        assertThat(after.getCapacity()).isEqualTo(4);
+    }
+
     private Long createBackend(String backendId) {
         BackendPool pool = backendPoolService.create(
                 backendId, backendId, "http://127.0.0.1:" + freePort(), 1, "/health");
