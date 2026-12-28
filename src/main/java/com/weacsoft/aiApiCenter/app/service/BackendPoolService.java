@@ -610,9 +610,8 @@ public class BackendPoolService {
     /**
      * 主动健康检查（文档 §5.3 的 {@code POST /admin/backends/{id}/health-check}）。
      * <p>
-     * 探测成功后顺带做<b>模型自动发现</b>：GET {@code /v1/models} 解析上游实际承载的
-     * 模型清单与上下文长度，回填 {@code models_json} / {@code context_length}，
-     * 让「后端承载哪些模型」不用手工维护（Bug3）。解析失败不影响健康判定，只记日志。
+     * 探测成功后顺带做模型自动发现，但<b>只合并不覆盖</b>手工维护的模型项与 capacity
+     * 权重（见 {@link #discoverModels(BackendPool)}）；解析失败不影响健康判定。
      *
      * @param id 后端主键
      * @return 检查结果；后端不存在返回 null
@@ -637,13 +636,11 @@ public class BackendPoolService {
     }
 
     /**
-     * 模型自动发现：GET {@code baseUrl + /v1/models}，解析 OpenAI 兼容的
-     * {@code {"data":[{"id":...,"context_length":...}]}} 响应，回填模型清单与上下文长度。
+     * 模型自动发现（健康检查顺带）：GET {@code baseUrl + /v1/models}，把上游模型
+     * <b>合并</b>进既有清单（保留手工编辑条目与顺序，大小写不敏感去重），绝不覆盖
+     * 用户手填的 models_json 与 capacity 权重（W160 用户反馈）。
      * <p>
-     * 任何异常都吞掉（发现失败只是少了自动回填，不影响健康状态与既有路由）：
-     * 上游不返回该端点、响应结构变化、JSON 非法都只记 debug 日志。
-     * 上下文长度取<b>首个带数值的模型</b>的 {@code context_length}（vLLM 单实例通常
-     * 只加载一个模型，取首项即该实例的真实上下文）。
+     * 任何异常都吞掉（发现失败只是少了自动回填，不影响健康状态与既有路由）。
      */
     private void discoverModels(BackendPool pool) {
         try {
@@ -653,7 +650,18 @@ public class BackendPoolService {
                         pool.getBackendId(), r.detail());
                 return;
             }
-            applyDiscovery(pool, r.names(), r.contextLength());
+            java.util.List<String> merged = new java.util.ArrayList<>(
+                    ModelNameList.parse(pool.getModelsJson()));
+            java.util.Set<String> seen = new java.util.HashSet<>();
+            for (String n : merged) {
+                seen.add(n.toLowerCase(java.util.Locale.ROOT));
+            }
+            for (String n : r.names()) {
+                if (n != null && seen.add(n.toLowerCase(java.util.Locale.ROOT))) {
+                    merged.add(n);
+                }
+            }
+            applyDiscovery(pool, merged, r.contextLength());
         } catch (Exception e) {
             log.debug("[backend] 模型自动发现失败（忽略）: backendId={} err={}",
                     pool.getBackendId(), e.getMessage());
