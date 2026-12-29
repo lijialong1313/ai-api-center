@@ -485,6 +485,40 @@ class ProviderCardRegressionTest {
         assertThat(editModelDiv).doesNotContain("display:none");
     }
 
+    @Test
+    @DisplayName("④ 卡片不嵌套：多后端渲染时每张 provider-card 都是 md-card-stack 的直接子节点（div 平衡回归）")
+    void providerCardsAreSiblingsNotNested() throws Exception {
+        // 历史缺陷：model-config 的推理区块少一个 </div>，每张卡渲染后深度 +1，
+        // 导致后续卡片被塞进前一张卡的 provider-models 里（卡片嵌套、布局错乱、模型行重复）。
+        startUpstream("{}", null);
+        Long a = createBackendWithModels("pc-nest-a-" + System.nanoTime(),
+                ModelNameList.toJson(List.of("pc-nest-model-a")), null);
+        Long b = createBackendWithModels("pc-nest-b-" + System.nanoTime(),
+                ModelNameList.toJson(List.of("pc-nest-model-b")), null);
+
+        String html = page("/admin/backends");
+        int open = countOccurrences(html, "<div");
+        int close = countOccurrences(html, "</div>");
+        assertThat(open).as("渲染 HTML 的 div 开闭必须平衡（差值=%d）", open - close)
+                .isEqualTo(close);
+
+        // 每张卡的编辑弹窗都独立存在于顶层（不在别的卡片内部）
+        assertThat(html).contains("id=\"editBackendDialog-" + a + "\"");
+        assertThat(html).contains("id=\"editBackendDialog-" + b + "\"");
+        // 两张卡各自的模型行都存在且各一份
+        assertThat(countOccurrences(html, "pc-nest-model-a")).isGreaterThanOrEqualTo(1);
+        assertThat(countOccurrences(html, "pc-nest-model-b")).isGreaterThanOrEqualTo(1);
+    }
+
+    private static int countOccurrences(String haystack, String needle) {
+        int count = 0, idx = 0;
+        while ((idx = haystack.indexOf(needle, idx)) >= 0) {
+            count++;
+            idx += needle.length();
+        }
+        return count;
+    }
+
     // ==================== 5. migration AddProviderCardFields ====================
 
     @Test

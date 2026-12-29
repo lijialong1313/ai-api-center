@@ -228,6 +228,7 @@
                             <input type="hidden" name="reasoningLevel" value="{{ $m->getReasoningLevel() }}">
                         </div>
                     </div>
+                    </div>
                     <div class="md-dialog-actions" style="margin-top:8px">
                         <button type="submit" class="md-btn md-btn--sm">保存配置</button>
                     </div>
