@@ -657,15 +657,21 @@ public class AdminController {
         if (request.input("contextLength") != null && ctxLen == null) {
             return ResponseBuilder.error(400, "contextLength 必须是整数");
         }
+        Integer maxOut;
+        Integer minLevel;
         try {
-            Integer maxOut = parseIntOrNull(request.input("maxOutputTokens"));
+            maxOut = parseIntOrNull(request.input("maxOutputTokens"));
             if (request.input("maxOutputTokens") != null && maxOut == null) {
                 return ResponseBuilder.error(400, "maxOutputTokens 必须是整数");
+            }
+            minLevel = parseIntOrNull(request.input("minLevel"));
+            if (request.input("minLevel") != null && minLevel == null) {
+                return ResponseBuilder.error(400, "minLevel 必须是整数");
             }
             modelService.create(modelName, request.input("displayName"),
                     promptPrice, completionPrice, request.input("currency"),
                     parseBool(request.input("enabled")),
-                    ctxLen, maxOut, request.input("inputTypes"), request.input("reasoningLevel"));
+                    ctxLen, maxOut, request.input("inputTypes"), request.input("reasoningLevel"), minLevel);
         } catch (IllegalArgumentException e) {
             return ResponseBuilder.error(400, e.getMessage());
         }
@@ -694,11 +700,15 @@ public class AdminController {
         if (request.input("maxOutputTokens") != null && maxOut == null) {
             return ResponseBuilder.error(400, "maxOutputTokens 必须是整数");
         }
+        Integer minLevel = parseIntOrNull(request.input("minLevel"));
+        if (request.input("minLevel") != null && minLevel == null) {
+            return ResponseBuilder.error(400, "minLevel 必须是整数");
+        }
         try {
             com.weacsoft.aiApiCenter.app.model.AiModel updated = modelService.update(id, request.input("displayName"),
                     promptPrice, completionPrice, request.input("currency"),
                     ctxLen, parseBool(request.input("enabled")),
-                    maxOut, request.input("inputTypes"), request.input("reasoningLevel"));
+                    maxOut, request.input("inputTypes"), request.input("reasoningLevel"), minLevel);
             if (updated == null) {
                 return ResponseBuilder.error(404, "模型不存在");
             }
@@ -763,10 +773,14 @@ public class AdminController {
         if (request.input("maxOutputTokens") != null && maxOutput == null) {
             return ResponseBuilder.error(400, "maxOutputTokens 必须是整数");
         }
+        Integer minLevel = parseIntOrNull(request.input("minLevel"));
+        if (request.input("minLevel") != null && minLevel == null) {
+            return ResponseBuilder.error(400, "minLevel 必须是整数");
+        }
         try {
             AiModel updated = modelService.updateCardConfig(id, request.input("displayName"),
                     contextLength, maxOutput, request.input("inputTypes"), request.input("reasoningLevel"),
-                    request.input("modelName"));
+                    request.input("modelName"), minLevel);
             if (updated == null) {
                 return ResponseBuilder.error(404, "模型不存在");
             }

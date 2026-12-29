@@ -190,6 +190,10 @@
                             <input class="md-input" type="number" name="maxOutputTokens" value="{{ $m->getMaxOutputTokens() }}" min="0" step="1" placeholder="可空">
                         </div>
                         <div class="md-field">
+                            <label>最低等级</label>
+                            <input class="md-input" type="number" name="minLevel" value="{{ $m->getMinLevel() }}" min="0" step="1" placeholder="0=不限">
+                        </div>
+                        <div class="md-field">
                             <label>输入</label>
                             <div class="md-check-row md-card-input-types" data-types="{{ $m->getInputTypes() }}" onchange="mdSyncCardInputTypes(this)">
                                 <label class="md-check-chip"><input type="checkbox" value="text">文本</label>

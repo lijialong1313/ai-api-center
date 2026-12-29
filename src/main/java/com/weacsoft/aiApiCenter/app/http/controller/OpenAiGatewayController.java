@@ -113,6 +113,8 @@ public class OpenAiGatewayController {
     private final BackendPoolService backendPoolService;
     /** 重试选后端：各后端在途数（与准入选择一致的最少在途规则；只读，不改准入状态） */
     private final AdmissionState admissionState;
+    /** 同模型多上下文档位选档（W175 2026-12-29）：按 Key 等级在启用档位中选上下文最大者 */
+    private final com.weacsoft.aiApiCenter.app.service.ModelService modelService;
     /** 最大重试次数（{@code app.retry.max-attempts}，默认 2）：1 次原始转发 + N 次重试 */
     private final int maxRetryAttempts;
     /** 重试退避基础等待毫秒（{@code app.retry.base-backoff-millis}，默认 500）：第 i 次重试等 base × 2^(i-1) */
@@ -138,6 +140,7 @@ public class OpenAiGatewayController {
                                    ResponseCacheService responseCacheService,
                                    BackendPoolService backendPoolService,
                                    AdmissionState admissionState,
+                                   com.weacsoft.aiApiCenter.app.service.ModelService modelService,
                                    @org.springframework.beans.factory.annotation.Value(
                                            "${app.retry.max-attempts:2}") int maxRetryAttempts,
                                    @org.springframework.beans.factory.annotation.Value(
@@ -149,6 +152,7 @@ public class OpenAiGatewayController {
         this.responseCacheService = responseCacheService;
         this.backendPoolService = backendPoolService;
         this.admissionState = admissionState;
+        this.modelService = modelService;
         this.maxRetryAttempts = Math.max(0, maxRetryAttempts);
         this.retryBaseBackoffMillis = retryBaseBackoffMillis > 0
                 ? retryBaseBackoffMillis : DEFAULT_RETRY_BACKOFF_MILLIS;
@@ -214,9 +218,28 @@ public class OpenAiGatewayController {
         // 计费（命中 ai_models 定价）都依赖它。解析失败（非法 JSON / 非 chat 端点）
         // 记 null，退化为「不限模型 / 不计费」，不影响主链路。
         final String requestModel = extractModel(body);
-        // 计费模型：请求模型命中 ai_models 注册表才计费（未登记模型照常转发、token 记 0 费用）
-        final com.weacsoft.aiApiCenter.app.model.AiModel billingModel =
-                requestModel == null ? null : com.weacsoft.aiApiCenter.app.model.AiModel.findByModelName(requestModel);
+        // 计费模型（W175 同模型多上下文档位 2026-12-29）：按 Key 等级在启用档位中
+        // 选上下文最大的那条。等级不足时 selectTier 返回 null 而注册表里其实有该模型
+        // ——此时必须明确 403 拒绝（而非当未登记模型静默放行），用 findByName 区分两种 null。
+        com.weacsoft.aiApiCenter.app.model.AiModel billingModel = null;
+        if (requestModel != null) {
+            billingModel = modelService.selectTier(requestModel, apiKey.getLevel());
+            if (billingModel == null
+                    && com.weacsoft.aiApiCenter.app.model.AiModel.findByModelName(requestModel) != null) {
+                // 注册表有该模型，但没有任何 min_level <= key.getLevel() 的启用档位 → 等级不足
+                String tierReason = "模型 " + requestModel + " 需要更高的 Key 等级（当前 level="
+                        + apiKey.getLevel() + "），请联系管理员提升等级或改用其他模型";
+                requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
+                        sessionId, "REJECTED", 403, null, null, null, null, null, null, requestModel, null);
+                return ResponseBuilder.raw()
+                        .status(403)
+                        .contentType("application/json;charset=utf-8")
+                        .header("X-Queue-Reason", "level_insufficient")
+                        .body("{\"error\":{\"message\":\"" + tierReason
+                                + "\",\"type\":\"level_insufficient\",\"code\":\"level_insufficient\"}}");
+            }
+        }
+        final com.weacsoft.aiApiCenter.app.model.AiModel finalBillingModel = billingModel;
 
         // ---------- 3.5 精确响应缓存（功能三）：鉴权之后、准入之前 ----------
         // 命中条件：POST /v1/chat/completions + 非流式 + temperature=0（或缺失）。
@@ -433,8 +456,8 @@ public class OpenAiGatewayController {
                     new String(bodyBytes, java.nio.charset.StandardCharsets.UTF_8));
             scheduler.release(requestId, elapsedMillis);
             // 计费（Bug9 数据源）：命中 ai_models 定价才计费用，未定价模型费用 null
-            Double cost = billingModel == null ? null
-                    : billingModel.computeCost(usage.promptTokens(), usage.completionTokens());
+            Double cost = finalBillingModel == null ? null
+                    : finalBillingModel.computeCost(usage.promptTokens(), usage.completionTokens());
             requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
                     finalSessionId, "ADMITTED", status, currentBackend.getBackendId(),
                     admittedWaitMillis, elapsedMillis, false,
@@ -629,8 +652,8 @@ public class OpenAiGatewayController {
                 // waitMillis 用准入时定格的 admittedWaitMillis（决策点→放行），
                 // 不在这里重算——否则会把转发执行时间也算进「等待」。
                 // 后端 ID 记最终实际服务的后端（含重试切换）。
-                Double streamCost = billingModel == null ? null
-                        : billingModel.computeCost(usageHolder[0], usageHolder[1]);
+                Double streamCost = finalBillingModel == null ? null
+                        : finalBillingModel.computeCost(usageHolder[0], usageHolder[1]);
                 requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
                         finalSessionId, "ADMITTED", status, servedBackend[0].getBackendId(),
                         admittedWaitMillis, elapsedMillis, false,

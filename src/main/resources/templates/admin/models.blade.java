@@ -47,6 +47,7 @@
             <th>最大输出</th>
             <th>输入</th>
             <th>推理</th>
+            <th>最低等级</th>
             <th>7 天用量</th>
             <th>7 天费用</th>
             <th>状态</th>
@@ -55,7 +56,7 @@
         </thead>
         <tbody>
         @if(empty($models))
-        <tr><td colspan="10" style="text-align:center;padding:40px 0;color:var(--md-on-surface-variant)">
+        <tr><td colspan="11" style="text-align:center;padding:40px 0;color:var(--md-on-surface-variant)">
             暂无模型。点击「添加模型」注册第一个模型。
         </td></tr>
         @else
@@ -104,6 +105,13 @@
                 @endif
             </td>
             <td>
+                @if($m->getMinLevel() != null && $m->getMinLevel() > 0)
+                <span class="md-chip md-chip--neutral">Lv{{ $m->getMinLevel() }}</span>
+                @else
+                <span class="muted">不限</span>
+                @endif
+            </td>
+            <td>
                 @if($u != null)
                 <span class="mono">{{ sprintf('%.2f', $u->totalTokensM()) }} M token</span><br>
                 <span class="muted" style="font-size:11px">{{ $u->requests }} 次请求</span>
@@ -131,7 +139,7 @@
             </td>
             <td class="md-cell-actions">
                 <button type="button" class="md-btn md-btn--sm md-btn--tonal"
-                        onclick="mdOpenEditModel({{ $m->getId() }}, {{ json_encode($m->getModelName()) }}, {{ json_encode($m->getDisplayName() ?: '') }}, {{ $m->getPromptPricePerM() !== null ? $m->getPromptPricePerM() : 'null' }}, {{ $m->getCompletionPricePerM() !== null ? $m->getCompletionPricePerM() : 'null' }}, {{ json_encode($m->resolvedCurrency()) }}, {{ $m->getContextLength() !== null ? $m->getContextLength() : 'null' }}, {{ $m->getMaxOutputTokens() !== null ? $m->getMaxOutputTokens() : 'null' }}, {{ json_encode($m->getInputTypes() ?: '') }}, {{ json_encode($m->getReasoningLevel() ?: '') }}, {{ $m->isEnabled() ? 'true' : 'false' }})">
+                        onclick="mdOpenEditModel({{ $m->getId() }}, {{ json_encode($m->getModelName()) }}, {{ json_encode($m->getDisplayName() ?: '') }}, {{ $m->getPromptPricePerM() !== null ? $m->getPromptPricePerM() : 'null' }}, {{ $m->getCompletionPricePerM() !== null ? $m->getCompletionPricePerM() : 'null' }}, {{ json_encode($m->resolvedCurrency()) }}, {{ $m->getContextLength() !== null ? $m->getContextLength() : 'null' }}, {{ $m->getMaxOutputTokens() !== null ? $m->getMaxOutputTokens() : 'null' }}, {{ json_encode($m->getInputTypes() ?: '') }}, {{ json_encode($m->getReasoningLevel() ?: '') }}, {{ $m->isEnabled() ? 'true' : 'false' }}, {{ $m->getMinLevel() !== null ? $m->getMinLevel() : 'null' }})">
                     编辑
                 </button>
                 <button type="button" class="md-btn md-btn--sm md-btn--danger"
@@ -185,6 +193,10 @@
                 <div class="md-field">
                     <label class="md-label">最大输出</label>
                     <input type="number" name="maxOutputTokens" class="md-input" step="1" min="0" placeholder="可空">
+                </div>
+                <div class="md-field">
+                    <label class="md-label">最低等级</label>
+                    <input type="number" name="minLevel" class="md-input" step="1" min="0" placeholder="0=不限，越大要求越高">
                 </div>
                 <div class="md-field">
                     <label class="md-label">输入类型</label>
@@ -328,6 +340,7 @@
                 <input type="hidden" name="inputTypes" id="editInputTypes">
                 <input type="hidden" name="contextLength" id="editContextLength">
                 <input type="hidden" name="maxOutputTokens" id="editMaxOutput">
+                <input type="hidden" name="minLevel" id="editMinLevel" value="">
                 <div class="mec-grid">
                     <div class="md-field">
                         <label class="md-label" for="editDisplayName">显示名称</label>
@@ -355,6 +368,11 @@
                         <label class="md-label" for="editMaxOutputText">最大输出</label>
                         <input type="text" class="md-input" id="editMaxOutputText"
                                placeholder="如 128K 或 128000" title="支持 128K / 1M 或直接数字（K=1000，M=1000000）">
+                    </div>
+                    <div class="md-field">
+                        <label class="md-label" for="editMinLevelText">最低等级</label>
+                        <input type="number" class="md-input" id="editMinLevelText" min="0" step="1"
+                               placeholder="0=不限，越大要求越高" oninput="mdEditMinLevelChanged(this)">
                     </div>
                 </div>
 
@@ -534,6 +552,10 @@
         }
     };
 
+    window.mdEditMinLevelChanged = function (el) {
+        document.getElementById('editMinLevel').value = el.value.trim();
+    };
+
     window.mdEditSubmit = function () {
         var ctx = document.getElementById('editContextPreset').value === 'custom'
             ? document.getElementById('editContextCustom').value
@@ -547,12 +569,18 @@
             mdToast('最大输出格式有误：请用 128K / 1M 或正整数');
             return false;
         }
+        var minLv = document.getElementById('editMinLevelText').value.trim();
+        if (minLv !== '' && (isNaN(Number(minLv)) || Number(minLv) < 0)) {
+            mdToast('最低等级必须是非负整数');
+            return false;
+        }
+        document.getElementById('editMinLevel').value = minLv;
         document.getElementById('editContextLength').value = ctx;
         document.getElementById('editMaxOutput').value = out.value;
         return true;
     };
 
-    window.mdOpenEditModel = function (id, name, displayName, promptPrice, completionPrice, currency, contextLength, maxOutput, inputTypes, reasoningLevel, enabled) {
+    window.mdOpenEditModel = function (id, name, displayName, promptPrice, completionPrice, currency, contextLength, maxOutput, inputTypes, reasoningLevel, enabled, minLevel) {
         document.getElementById('editModelId').value = id;
         document.getElementById('editModelName').value = name;
         document.getElementById('editModelTitle').textContent = displayName || name;
@@ -575,6 +603,9 @@
         document.getElementById('editContextCustom').style.display = preset.value === 'custom' ? '' : 'none';
         document.getElementById('editContextLength').value = ctxStr;
         document.getElementById('editMaxOutputText').value = maxOutput !== null && maxOutput !== undefined ? mdEditFormatTokens(maxOutput) : '';
+        var minLv = minLevel !== null && minLevel !== undefined ? String(minLevel) : '';
+        document.getElementById('editMinLevelText').value = minLv;
+        document.getElementById('editMinLevel').value = minLv;
 
         var raw = (inputTypes === null || inputTypes === undefined ? '' : String(inputTypes)).toLowerCase();
         var arr = [];

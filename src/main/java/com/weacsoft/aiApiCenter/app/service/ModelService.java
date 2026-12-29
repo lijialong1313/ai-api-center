@@ -44,6 +44,79 @@ public class ModelService {
         return AiModel.findByModelName(modelName);
     }
 
+    /**
+     * 按 Key 等级为请求模型选档（W175 同模型多上下文档位，2026-12-29）。
+     * <p>
+     * 同一底层模型可登记多条不同 {@code contextLength} 的档位记录（大小写不敏感匹配），
+     * 每条带 {@code min_level} 门槛。网关调用本方法：在「启用」且 {@code min_level <= keyLevel}
+     * 的档位中，选上下文长度最大的那条（等级越高可用档位越多、上下文越大）；
+     * 一条都不满足时返回 {@code null}，调用方据此返回「等级不足」明确拒绝。
+     *
+     * @param requestModel 请求体 model 字段（大小写不敏感）
+     * @param keyLevel     Key 等级（{@code api_keys.level}）
+     * @return 命中的档位记录；无匹配（含该模型未登记）返回 {@code null}
+     */
+    public AiModel selectTier(String requestModel, int keyLevel) {
+        if (requestModel == null || requestModel.isBlank()) {
+            return null;
+        }
+        String target = requestModel.trim();
+        AiModel best = null;
+        for (AiModel m : AiModel.all()) {
+            if (m.getModelName() == null || !m.getModelName().trim().equalsIgnoreCase(target)) {
+                continue;
+            }
+            if (!m.isEnabled()) {
+                continue;
+            }
+            int minLevel = m.getMinLevel() == null ? 0 : m.getMinLevel();
+            if (minLevel > keyLevel) {
+                continue;
+            }
+            // 多档合规时取上下文最大的（未设上下文的档排在最后）
+            if (best == null) {
+                best = m;
+                continue;
+            }
+            int bestCtx = best.getContextLength() == null ? -1 : best.getContextLength();
+            int ctx = m.getContextLength() == null ? -1 : m.getContextLength();
+            if (ctx > bestCtx) {
+                best = m;
+            }
+        }
+        return best;
+    }
+
+    /**
+     * (model_name, context_length) 组合唯一校验（W175 同模型多上下文档位）。
+     * <p>
+     * SQLite 唯一索引对 NULL 视为互异，DB 层拦不住「同名且上下文均为 NULL」的多行，
+     * 服务层兜底：同模型名 + 同上下文长度（含均为空）视为同一档位，已存在则拒绝。
+     * 大小写不敏感。
+     *
+     * @return 冲突的既有记录；无冲突返回 {@code null}
+     */
+    private AiModel findTierConflict(String modelName, Integer contextLength, Long excludeId) {
+        if (modelName == null) {
+            return null;
+        }
+        String target = modelName.trim();
+        Integer ctx = contextLength != null && contextLength > 0 ? contextLength : null;
+        for (AiModel m : AiModel.all()) {
+            if (m.getModelName() == null || !m.getModelName().trim().equalsIgnoreCase(target)) {
+                continue;
+            }
+            if (excludeId != null && excludeId.equals(m.getId())) {
+                continue;
+            }
+            Integer mCtx = m.getContextLength() != null && m.getContextLength() > 0 ? m.getContextLength() : null;
+            if (java.util.Objects.equals(mCtx, ctx)) {
+                return m;
+            }
+        }
+        return null;
+    }
+
     /** 数量（概览用） */
     public int count() {
         return AiModel.all().size();
@@ -81,12 +154,34 @@ public class ModelService {
                           String currency, Boolean enabled,
                           Integer contextLength, Integer maxOutputTokens,
                           String inputTypes, String reasoningLevel) {
+        return create(modelName, displayName, promptPricePerM, completionPricePerM,
+                currency, enabled, contextLength, maxOutputTokens, inputTypes, reasoningLevel, null);
+    }
+
+    /**
+     * 新建模型（含档位字段 minLevel，W175 同模型多上下文档位 2026-12-29）。
+     * <p>
+     * 唯一口径从「model_name 单列唯一」改为「(model_name, context_length) 组合唯一」：
+     * 同一底层模型允许登记多条不同上下文长度的档位记录；同组合已存在时抛
+     * {@link IllegalArgumentException}，由调用方转 400。
+     *
+     * @param minLevel 该档位要求的最低 Key 等级（可空=0 不限制）
+     * @return 已持久化实体
+     */
+    public AiModel create(String modelName, String displayName,
+                          Double promptPricePerM, Double completionPricePerM,
+                          String currency, Boolean enabled,
+                          Integer contextLength, Integer maxOutputTokens,
+                          String inputTypes, String reasoningLevel,
+                          Integer minLevel) {
         String name = modelName == null ? null : modelName.trim();
         if (name == null || name.isEmpty()) {
             throw new IllegalArgumentException("模型名必填");
         }
-        if (AiModel.findByModelName(name) != null) {
-            throw new IllegalArgumentException("模型已存在：" + name);
+        Integer ctx = contextLength != null && contextLength > 0 ? contextLength : null;
+        if (findTierConflict(name, ctx, null) != null) {
+            throw new IllegalArgumentException("模型已存在：" + name
+                    + (ctx != null ? "（上下文 " + ctx + "）" : ""));
         }
         AiModel m = new AiModel();
         m.setModelName(name);
@@ -95,10 +190,11 @@ public class ModelService {
         m.setCompletionPricePerM(completionPricePerM);
         m.setCurrency(normalizeCurrency(currency));
         m.setEnabled(enabled != null && enabled);
-        m.setContextLength(contextLength != null && contextLength > 0 ? contextLength : null);
+        m.setContextLength(ctx);
         m.setMaxOutputTokens(maxOutputTokens != null && maxOutputTokens > 0 ? maxOutputTokens : null);
         m.setInputTypes(inputTypes == null || inputTypes.isBlank() ? null : inputTypes.trim());
         m.setReasoningLevel(reasoningLevel == null || reasoningLevel.isBlank() ? null : reasoningLevel.trim().toLowerCase());
+        m.setMinLevel(minLevel != null && minLevel > 0 ? minLevel : 0);
         m.save();
         return m;
     }
@@ -143,6 +239,9 @@ public class ModelService {
      * <p>
      * 语义：{@code null} = 不改。maxOutputTokens / inputTypes / reasoningLevel
      * 传空串 = 清空；contextLength 传 null = 不改（与旧语义一致）。
+     * <p>
+     * W175 同模型多上下文档位：改了 contextLength 时校验新组合
+     * (model_name, context_length) 是否与其他档位记录冲突。
      *
      * @return 更新后的实体；id 不存在返回 null
      */
@@ -150,6 +249,21 @@ public class ModelService {
                           Double promptPricePerM, Double completionPricePerM,
                           String currency, Integer contextLength, Boolean enabled,
                           Integer maxOutputTokens, String inputTypes, String reasoningLevel) {
+        return update(id, displayName, promptPricePerM, completionPricePerM,
+                currency, contextLength, enabled, maxOutputTokens, inputTypes, reasoningLevel, null);
+    }
+
+    /**
+     * 更新模型（含档位字段 minLevel，W175 2026-12-29）。
+     *
+     * @param minLevel 该档位要求的最低 Key 等级（null=不改）
+     * @return 更新后的实体；id 不存在返回 null
+     */
+    public AiModel update(Long id, String displayName,
+                          Double promptPricePerM, Double completionPricePerM,
+                          String currency, Integer contextLength, Boolean enabled,
+                          Integer maxOutputTokens, String inputTypes, String reasoningLevel,
+                          Integer minLevel) {
         AiModel m = AiModel.findById(id);
         if (m == null) {
             return null;
@@ -167,7 +281,14 @@ public class ModelService {
             m.setCurrency(normalizeCurrency(currency));
         }
         if (contextLength != null) {
-            m.setContextLength(contextLength > 0 ? contextLength : null);
+            // 改了上下文长度：校验新组合 (model_name, context_length) 是否与其他档位冲突
+            Integer newCtx = contextLength > 0 ? contextLength : null;
+            AiModel conflict = findTierConflict(m.getModelName(), newCtx, id);
+            if (conflict != null) {
+                throw new IllegalArgumentException("模型已存在：" + m.getModelName()
+                        + "（上下文 " + (newCtx != null ? newCtx : "未设置") + "）");
+            }
+            m.setContextLength(newCtx);
         }
         if (maxOutputTokens != null) {
             m.setMaxOutputTokens(maxOutputTokens > 0 ? maxOutputTokens : null);
@@ -177,6 +298,9 @@ public class ModelService {
         }
         if (reasoningLevel != null) {
             m.setReasoningLevel(reasoningLevel.isBlank() ? null : reasoningLevel.trim().toLowerCase());
+        }
+        if (minLevel != null) {
+            m.setMinLevel(minLevel > 0 ? minLevel : 0);
         }
         if (enabled != null) {
             m.setEnabled(enabled);
@@ -324,26 +448,49 @@ public class ModelService {
     public AiModel updateCardConfig(Long id, String displayName, Integer contextLength,
                                     Integer maxOutputTokens, String inputTypes, String reasoningLevel,
                                     String modelName) {
+        return updateCardConfig(id, displayName, contextLength, maxOutputTokens, inputTypes, reasoningLevel,
+                modelName, null);
+    }
+
+    /**
+     * 更新服务商卡片「模型展开配置」（含档位字段 minLevel，W175 2026-12-29）。
+     * <p>
+     * 组合唯一校验同 {@link #update}：改了上下文长度时校验新组合
+     * (model_name, context_length) 是否与其他档位冲突；改名时按新名 + 当前/新上下文
+     * 组合查冲突。
+     *
+     * @param minLevel 该档位要求的最低 Key 等级（null=不改）
+     * @return 更新后的实体；id 不存在返回 null
+     */
+    public AiModel updateCardConfig(Long id, String displayName, Integer contextLength,
+                                    Integer maxOutputTokens, String inputTypes, String reasoningLevel,
+                                    String modelName, Integer minLevel) {
         AiModel m = AiModel.findById(id);
         if (m == null) {
             return null;
         }
+        String effectiveName = m.getModelName();
+        Integer effectiveCtx = m.getContextLength();
         if (modelName != null) {
             String name = modelName.trim();
             if (name.isEmpty()) {
                 throw new IllegalArgumentException("模型名必填");
             }
-            AiModel other = AiModel.findByModelName(name);
-            if (other != null && !other.getId().equals(id)) {
-                throw new IllegalArgumentException("模型已存在：" + name);
-            }
+            effectiveName = name;
             m.setModelName(name);
         }
         if (displayName != null) {
             m.setDisplayName(displayName.isBlank() ? null : displayName.trim());
         }
         if (contextLength != null) {
-            m.setContextLength(contextLength > 0 ? contextLength : null);
+            effectiveCtx = contextLength > 0 ? contextLength : null;
+            m.setContextLength(effectiveCtx);
+        }
+        // 组合唯一校验：(effectiveName, effectiveCtx) 不得与其他档位记录冲突
+        AiModel conflict = findTierConflict(effectiveName, effectiveCtx, id);
+        if (conflict != null) {
+            throw new IllegalArgumentException("模型已存在：" + effectiveName
+                    + (effectiveCtx != null ? "（上下文 " + effectiveCtx + "）" : ""));
         }
         if (maxOutputTokens != null) {
             m.setMaxOutputTokens(maxOutputTokens > 0 ? maxOutputTokens : null);
@@ -353,6 +500,9 @@ public class ModelService {
         }
         if (reasoningLevel != null) {
             m.setReasoningLevel(reasoningLevel.isBlank() ? null : reasoningLevel.trim().toLowerCase());
+        }
+        if (minLevel != null) {
+            m.setMinLevel(minLevel > 0 ? minLevel : 0);
         }
         m.save();
         return m;

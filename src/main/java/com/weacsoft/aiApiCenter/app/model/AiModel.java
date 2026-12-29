@@ -85,6 +85,16 @@ public class AiModel extends BaseModel<AiModel, Long> {
     @Column(name = "reasoning_level")
     private String reasoningLevel;
 
+    /**
+     * 最低 Key 等级门槛（W175 同模型多上下文档位，2026-12-29）。
+     * <p>
+     * 同一底层模型可登记多条不同 {@link #contextLength} 的档位记录，每条带一个
+     * {@code min_level}；网关按 Key 等级选档：只放行 {@code min_level <= key.level}
+     * 的档位，数值越大档位越高。默认 0 表示不限制（与既有数据兼容）。
+     */
+    @Column(name = "min_level")
+    private Integer minLevel;
+
     /** 是否参与调度与计费 */
     @Column(name = "enabled")
     private Boolean enabled;
@@ -226,6 +236,9 @@ public class AiModel extends BaseModel<AiModel, Long> {
 
     public Integer getMaxOutputTokens() { return maxOutputTokens; }
     public void setMaxOutputTokens(Integer maxOutputTokens) { this.maxOutputTokens = maxOutputTokens; }
+
+    public Integer getMinLevel() { return minLevel; }
+    public void setMinLevel(Integer minLevel) { this.minLevel = minLevel; }
 
     public String getInputTypes() { return inputTypes; }
     public void setInputTypes(String inputTypes) { this.inputTypes = inputTypes; }
