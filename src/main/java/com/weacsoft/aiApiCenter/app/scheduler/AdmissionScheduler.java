@@ -60,6 +60,12 @@ public class AdmissionScheduler {
     private final SchedulerConfigCache configCache;
     private final BackendPoolService backendPoolService;
 
+    /**
+     * 模型注册表（W176 上下文换并发，2026-12-29）：同步档位并发配额进
+     * {@link AdmissionState}，准入时按命中档位的配额限并发。可为 null（测试旧构造）。
+     */
+    private final com.weacsoft.aiApiCenter.app.service.ModelService modelService;
+
     /** 后端服务时长模型：排队时长估算与实测自校正（可为 null：测试直接构造旧签名时禁用估算） */
     private final BackendLatencyModel latencyModel;
 
@@ -81,6 +87,7 @@ public class AdmissionScheduler {
                               BackendPoolService backendPoolService,
                               WeightedFairnessGate fairness,
                               BackendLatencyModel latencyModel,
+                              com.weacsoft.aiApiCenter.app.service.ModelService modelService,
                               @org.springframework.beans.factory.annotation.Value(
                                       "${app.retry-after.max-seconds:600}") int maxRetryAfterSeconds) {
         this.state = state;
@@ -88,15 +95,16 @@ public class AdmissionScheduler {
         this.backendPoolService = backendPoolService;
         this.fairness = fairness;
         this.latencyModel = latencyModel;
+        this.modelService = modelService;
         this.maxRetryAfterSeconds = Math.max(MIN_RETRY_AFTER_SECONDS, maxRetryAfterSeconds);
     }
 
-    /** 兼容测试的旧构造：无时长模型（估算退回启发式）、上限沿用 120 秒 */
+    /** 兼容测试的旧构造：无时长模型（估算退回启发式）、无档位配额、上限沿用 120 秒 */
     public AdmissionScheduler(AdmissionState state,
                               SchedulerConfigCache configCache,
                               BackendPoolService backendPoolService,
                               WeightedFairnessGate fairness) {
-        this(state, configCache, backendPoolService, fairness, null, 120);
+        this(state, configCache, backendPoolService, fairness, null, null, 120);
     }
 
     /**
@@ -224,8 +232,12 @@ public class AdmissionScheduler {
                 return Decision.reject(retryAfterSecondsFor(null, estTokens, model), "槽位竞争失败，稍后重试");
             }
 
-            // 5) 准入确认：同时占会话名额与槽位（估算规模随请求登记，供实测自校正）
-            if (!state.tryAcquire(requestId, sessionId, sessionLimit, chosen.getBackendId(), estTokens)) {
+            // 5) 准入确认：同时占会话名额与槽位（估算规模随请求登记，供实测自校正）。
+            //    W176 上下文换并发：带命中档位的并发配额，该「后端+档位」在途数不得超过配额。
+            //    占用计数必须用档位键（modelName@contextLength，与 syncTierConcurrency 的登记口径一致），
+            //    否则同模型多档位共享一个计数器、各档配额形同虚设。
+            TierHit hit = tierHit(chosen, model, keyLevel);
+            if (!state.tryAcquire(requestId, sessionId, sessionLimit, chosen.getBackendId(), estTokens, hit.tierKey(), hit.quota())) {
                 // 并发下刚检查完就被其他线程抢占。必须回滚上一步 fairness.allow() 的记账，
                 // 否则该 Key 消耗了额度却没有获得服务，长期比例低于其权重。
                 fairness.rollback(keyHash);
@@ -317,7 +329,10 @@ public class AdmissionScheduler {
             }
 
             // sessionId 传 null：只占后端槽位，不登记会话（tryAcquire 对 null 会话跳过会话名额）。
-            if (!state.tryAcquire(requestId, null, 0, chosen.getBackendId(), estTokens)) {
+            // W176 上下文换并发：带命中档位的并发配额限「后端+档位」在途数。
+            // 占用计数键与 syncTierConcurrency 登记口径一致（档位键），见 decide 第 5 步说明。
+            TierHit hit = tierHit(chosen, model, keyLevel);
+            if (!state.tryAcquire(requestId, null, 0, chosen.getBackendId(), estTokens, hit.tierKey(), hit.quota())) {
                 return Decision.reject(0, "槽位竞争失败");
             }
             // 与 decide 第 6 步一致：登记预测服务时长，供释放时与实测对照驱动自校正。
@@ -432,6 +447,87 @@ public class AdmissionScheduler {
                 state.setCapacity(backend.getBackendId(), capacity);
             }
         }
+        syncTierConcurrency();
+    }
+
+    /**
+     * 同步「后端 + 上下文档位」的并发配额（W176 上下文换并发，2026-12-29）。
+     * <p>
+     * 对每个可调度后端，按其 models_json 清单里的模型，从 ai_models 档位表取出
+     * 该后端支持的档位，把「档位并发配额」登记进 {@link AdmissionState}。
+     * 同一后端同一模型的多档位（不同 context_length）各登记各的配额：
+     * 上下文调小的档位配额高、调大的档位配额低。未配置配额的档位不受限。
+     * <p>
+     * 配额键用「模型名」：同一后端上同模型不同上下文档位各自独立限流，
+     * 避免大上下文档占满并发名额导致小请求全排队。
+     */
+    private void syncTierConcurrency() {
+        if (modelService == null) {
+            return;
+        }
+        try {
+            for (BackendPool backend : backendPoolService.schedulable()) {
+                if (!Boolean.TRUE.equals(backend.getEnabled())) {
+                    continue;
+                }
+                for (String modelName : com.weacsoft.aiApiCenter.app.service.ModelNameList
+                        .parse(backend.getModelsJson())) {
+                    if (modelName == null || modelName.isBlank()) {
+                        continue;
+                    }
+                    // 取该模型登记的所有档位（同名不同上下文档位），逐个登记并发配额
+                    for (com.weacsoft.aiApiCenter.app.model.AiModel tier
+                            : modelService.tiersOf(modelName)) {
+                        Integer quota = tier.getTierConcurrency();
+                        if (quota != null && quota > 0) {
+                            // 档位键带上下文长度，区分同模型的不同上下文档位
+                            String tierKey = modelName.trim() + "@" + tier.getContextLength();
+                            state.setTierConcurrency(backend.getBackendId(), tierKey, quota);
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.debug("[scheduler] 同步档位并发配额失败（忽略）: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * 某「后端 + 请求模型 + Key 等级」命中的档位并发配额与档位键（W176 上下文换并发，2026-12-29）。
+     * <p>
+     * 档位键与 {@link #syncTierConcurrency} 登记口径一致（{@code modelName@contextLength}）：
+     * 按 Key 等级用 {@link ModelService#selectTier} 选命中的上下文档位。占用计数必须用同一档位键，
+     * 否则同模型多档位共享一个计数器、各档配额形同虚设（且 {@link AdmissionState#tierInflightOf}
+     * 按档位键查询恒为 0）。未登记配额或无档位时 quota=0（不受限，回退后端总容量）。
+     */
+    private TierHit tierHit(BackendPool chosen, String model, int keyLevel) {
+        if (modelService == null || chosen == null || model == null || model.isBlank()) {
+            return new TierHit(null, 0);
+        }
+        try {
+            com.weacsoft.aiApiCenter.app.model.AiModel tier = modelService.selectTier(model, keyLevel);
+            if (tier == null) {
+                return new TierHit(null, 0);
+            }
+            Integer quota = tier.getTierConcurrency();
+            if (quota == null || quota <= 0) {
+                return new TierHit(null, 0);
+            }
+            // 配额必须已登记进 state 才生效（与 syncTierConcurrency 的键口径一致），
+            // 避免「登记还没发生」时误判档位满。
+            String tierKey = model.trim() + "@" + tier.getContextLength();
+            if (state.tierConcurrencyOf(chosen.getBackendId(), tierKey) <= 0) {
+                return new TierHit(null, 0);
+            }
+            return new TierHit(tierKey, quota);
+        } catch (Exception e) {
+            log.debug("[scheduler] 档位并发配额查询失败（忽略，回退不限）: {}", e.getMessage());
+            return new TierHit(null, 0);
+        }
+    }
+
+    /** 档位命中结果：档位键（{@code modelName@contextLength}，null=不受档位限）与该档位并发配额（0=不限） */
+    private record TierHit(String tierKey, int quota) {
     }
 
     /**

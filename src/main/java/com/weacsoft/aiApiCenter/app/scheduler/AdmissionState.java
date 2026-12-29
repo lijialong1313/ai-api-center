@@ -41,6 +41,22 @@ public class AdmissionState {
     /** backendId → 容量（由后台配置同步进来，容量变更时调用 {@link #setCapacity}） */
     private final Map<String, Integer> backendCapacity = new ConcurrentHashMap<>();
 
+    /**
+     * 「后端 + 模型档位」→ 档位并发配额（W176 上下文换并发，2026-12-29）。
+     * <p>
+     * 同一张卡上，上下文窗口调小的档位 KV cache 占用小、可塞更多并发；上下文调大的档位
+     * 配额低。网关按 Key 等级选中档位后，把「该档位允许的并发上限」登记进来，准入时
+     * 后端总容量与档位配额取小。键为 {@code backendId + "\u0000" + modelKey}。
+     * 未登记的档位不受限（回退后端自身容量）。
+     */
+    private final Map<String, Integer> tierConcurrency = new ConcurrentHashMap<>();
+
+    /** requestId → 占用的档位并发键（释放时扣减对应档位计数；无档位占用为 null） */
+    private final Map<String, String> occupancyTier = new ConcurrentHashMap<>();
+
+    /** 档位并发键 → 当前在途数 */
+    private final Map<String, Integer> tierInflight = new ConcurrentHashMap<>();
+
     /** requestId → 占用信息（幂等释放用：同一请求只能释放一次） */
     private final Map<String, Occupancy> occupancies = new ConcurrentHashMap<>();
 
@@ -77,6 +93,21 @@ public class AdmissionState {
      */
     public boolean tryAcquire(String requestId, String sessionId, int sessionLimit,
                               String backendId, int estTokens) {
+        return tryAcquire(requestId, sessionId, sessionLimit, backendId, estTokens, null, 0);
+    }
+
+    /**
+     * 尝试为一次请求同时取得「会话名额」「后端槽位」与「档位并发名额」（W176 2026-12-29）。
+     * <p>
+     * 档位并发是「上下文换并发」的落地点：同一张卡上，上下文窗口调小的档位 KV cache 占用小、
+     * 可塞更多并发。{@code tierConcurrency > 0} 时，该「后端 + 档位」组合的在途数不得超过
+     * 此配额（与后端总容量取小）；{@code <= 0} 或 {@code modelKey} 为空时不限档位（原有行为）。
+     *
+     * @param modelKey        档位键（后端内区分不同上下文档位；空=不限档位）
+     * @param tierConcurrency 该档位允许的并发上限（{@code <= 0}=不限）
+     */
+    public boolean tryAcquire(String requestId, String sessionId, int sessionLimit,
+                              String backendId, int estTokens, String modelKey, int tierConcurrency) {
         if (requestId == null || backendId == null) {
             return false;
         }
@@ -114,6 +145,31 @@ public class AdmissionState {
             }
             return false;
         }
+        // 2.5) 档位并发名额（W176）：登记了配额的「后端+档位」组合，在途数不得超过该配额。
+        //      未登记配额的档位不受限（tierKey=null），保持原有行为。
+        final String tierKey = (modelKey == null || modelKey.isBlank() || tierConcurrency <= 0)
+                ? null : backendId + "\u0000" + modelKey.trim();
+        if (tierKey != null) {
+            final boolean[] tierAcquired = {false};
+            tierInflight.compute(tierKey, (key, current) -> {
+                int used = current == null ? 0 : current;
+                if (used < tierConcurrency) {
+                    tierAcquired[0] = true;
+                    return used + 1;
+                }
+                return used;
+            });
+            if (!tierAcquired[0]) {
+                // 档位配额已满：只回滚已取得的会话名额。
+                // 后端槽位此时<b>尚未取得</b>（档位检查排在后端槽位 acquire 之前），
+                // 若在这里 computeIfPresent 减 backendInflight，会误扣其他在途请求的计数
+                // （把 3 个真实占用者扣到 0），导致 inflightOf 虚低、后端容量形同虚设。
+                if (sessionAcquired[0]) {
+                    rollbackSession(sessionId);
+                }
+                return false;
+            }
+        }
         final boolean[] acquired = {false};
         backendInflight.compute(backendId, (key, current) -> {
             int used = current == null ? 0 : current;
@@ -124,6 +180,13 @@ public class AdmissionState {
             return used;
         });
         if (!acquired[0]) {
+            if (tierKey != null) {
+                // 后端槽位满：回滚已取得的档位名额
+                tierInflight.computeIfPresent(tierKey, (key, current) -> {
+                    int next = current - 1;
+                    return next <= 0 ? 0 : next;
+                });
+            }
             if (sessionAcquired[0]) {
                 rollbackSession(sessionId);
             }
@@ -131,6 +194,9 @@ public class AdmissionState {
         }
 
         occupancies.put(requestId, new Occupancy(sessionId, backendId));
+        if (tierKey != null) {
+            occupancyTier.put(requestId, tierKey);
+        }
         if (estTokens > 0) {
             estimatedTokens.put(requestId, estTokens);
         }
@@ -164,6 +230,13 @@ public class AdmissionState {
         }
         estimatedTokens.remove(requestId);
         predictedMillis.remove(requestId);
+        String tierKey = occupancyTier.remove(requestId);
+        if (tierKey != null) {
+            tierInflight.computeIfPresent(tierKey, (key, current) -> {
+                int next = current - 1;
+                return next <= 0 ? 0 : next;
+            });
+        }
         releaseSession(occupancy.sessionId());
         backendInflight.computeIfPresent(occupancy.backendId(), (key, current) -> {
             int next = current - 1;
@@ -211,6 +284,64 @@ public class AdmissionState {
     public int capacityOf(String backendId) {
         Integer capacity = backendCapacity.get(backendId);
         return capacity == null ? 0 : capacity;
+    }
+
+    /**
+     * 登记「后端 + 档位」的并发配额（W176 上下文换并发，2026-12-29）。
+     * <p>
+     * 配额 {@code <= 0} 视为取消登记（该档位不受限）。由调度侧在同步容量时
+     * 按 ai_models 档位表登记：小上下文档配额高、大上下文档配额低。
+     *
+     * @param backendId     后端标识
+     * @param modelKey      档位键（区分同后端的不同上下文档位）
+     * @param concurrency   该档位允许的并发上限（{@code <= 0}=取消登记）
+     */
+    public void setTierConcurrency(String backendId, String modelKey, int concurrency) {
+        if (backendId == null || modelKey == null || modelKey.isBlank()) {
+            return;
+        }
+        String tierKey = backendId + "\u0000" + modelKey.trim();
+        if (concurrency <= 0) {
+            tierConcurrency.remove(tierKey);
+        } else {
+            tierConcurrency.put(tierKey, concurrency);
+        }
+    }
+
+    /** 某「后端 + 档位」的并发配额（未登记返回 0=不受限） */
+    public int tierConcurrencyOf(String backendId, String modelKey) {
+        if (backendId == null || modelKey == null || modelKey.isBlank()) {
+            return 0;
+        }
+        Integer c = tierConcurrency.get(backendId + "\u0000" + modelKey.trim());
+        return c == null ? 0 : c;
+    }
+
+    /** 某「后端 + 档位」当前在途数（未登记返回 0） */
+    public int tierInflightOf(String backendId, String modelKey) {
+        if (backendId == null || modelKey == null || modelKey.isBlank()) {
+            return 0;
+        }
+        Integer used = tierInflight.get(backendId + "\u0000" + modelKey.trim());
+        return used == null ? 0 : used;
+    }
+
+    /**
+     * 某「后端 + 档位」是否还有空槽（W176）：后端总容量未满 且 该档位并发配额未满
+     * （档位未登记配额时只判后端总容量）。
+     */
+    public boolean hasTierFreeSlot(String backendId, String modelKey) {
+        if (!hasFreeSlot(backendId)) {
+            return false;
+        }
+        if (modelKey == null || modelKey.isBlank()) {
+            return true;
+        }
+        int quota = tierConcurrencyOf(backendId, modelKey);
+        if (quota <= 0) {
+            return true;
+        }
+        return tierInflightOf(backendId, modelKey) < quota;
     }
 
     /** 该请求的估算 token 规模（未知返回 0） */
@@ -310,6 +441,9 @@ public class AdmissionState {
         inflightSessions.clear();
         backendInflight.clear();
         backendCapacity.clear();
+        tierConcurrency.clear();
+        tierInflight.clear();
+        occupancyTier.clear();
         occupancies.clear();
         estimatedTokens.clear();
         predictedMillis.clear();

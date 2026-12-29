@@ -88,6 +88,31 @@ public class ModelService {
     }
 
     /**
+     * 取某模型名下的全部档位记录（W176 上下文换并发，2026-12-29）。
+     * <p>
+     * 调度器登记「后端 + 档位」并发配额用：同一底层模型可能有多条不同
+     * {@code context_length} 的档位，每条可带各自的 {@code tierConcurrency}。
+     * 大小写不敏感匹配，含禁用档（禁用档的配额登记了也不会被 selectTier 命中）。
+     *
+     * @param modelName 模型名（大小写不敏感）
+     * @return 该模型名下所有档位记录（按 id 升序，即登记顺序）；无匹配返回空列表
+     */
+    public java.util.List<AiModel> tiersOf(String modelName) {
+        if (modelName == null || modelName.isBlank()) {
+            return java.util.List.of();
+        }
+        String target = modelName.trim();
+        java.util.List<AiModel> result = new java.util.ArrayList<>();
+        for (AiModel m : AiModel.all()) {
+            if (m.getModelName() == null || !m.getModelName().trim().equalsIgnoreCase(target)) {
+                continue;
+            }
+            result.add(m);
+        }
+        return result;
+    }
+
+    /**
      * (model_name, context_length) 组合唯一校验（W175 同模型多上下文档位）。
      * <p>
      * SQLite 唯一索引对 NULL 视为互异，DB 层拦不住「同名且上下文均为 NULL」的多行，
@@ -174,6 +199,27 @@ public class ModelService {
                           Integer contextLength, Integer maxOutputTokens,
                           String inputTypes, String reasoningLevel,
                           Integer minLevel) {
+        return create(modelName, displayName, promptPricePerM, completionPricePerM,
+                currency, enabled, contextLength, maxOutputTokens, inputTypes, reasoningLevel,
+                minLevel, null);
+    }
+
+    /**
+     * 新建模型（含档位并发配额 tierConcurrency，W176 上下文换并发 2026-12-29）。
+     * <p>
+     * 同一底层模型的每个上下文档位可单独绑定一个并发上限：上下文调小的档位
+     * KV cache 占用小、可塞更多并发，配额就调高；反之调低。null/0 = 不限制
+     * （回退到后端总容量，原有行为）。
+     *
+     * @param tierConcurrency 该档位的并发上限（null/0=不限制）
+     * @return 已持久化实体
+     */
+    public AiModel create(String modelName, String displayName,
+                          Double promptPricePerM, Double completionPricePerM,
+                          String currency, Boolean enabled,
+                          Integer contextLength, Integer maxOutputTokens,
+                          String inputTypes, String reasoningLevel,
+                          Integer minLevel, Integer tierConcurrency) {
         String name = modelName == null ? null : modelName.trim();
         if (name == null || name.isEmpty()) {
             throw new IllegalArgumentException("模型名必填");
@@ -195,6 +241,7 @@ public class ModelService {
         m.setInputTypes(inputTypes == null || inputTypes.isBlank() ? null : inputTypes.trim());
         m.setReasoningLevel(reasoningLevel == null || reasoningLevel.isBlank() ? null : reasoningLevel.trim().toLowerCase());
         m.setMinLevel(minLevel != null && minLevel > 0 ? minLevel : 0);
+        m.setTierConcurrency(tierConcurrency != null && tierConcurrency > 0 ? tierConcurrency : null);
         m.save();
         return m;
     }
@@ -264,6 +311,22 @@ public class ModelService {
                           String currency, Integer contextLength, Boolean enabled,
                           Integer maxOutputTokens, String inputTypes, String reasoningLevel,
                           Integer minLevel) {
+        return update(id, displayName, promptPricePerM, completionPricePerM,
+                currency, contextLength, enabled, maxOutputTokens, inputTypes, reasoningLevel,
+                minLevel, null);
+    }
+
+    /**
+     * 更新模型（含档位并发配额 tierConcurrency，W176 上下文换并发 2026-12-29）。
+     *
+     * @param tierConcurrency 该档位的并发上限（null=不改；0=不限制）
+     * @return 更新后的实体；id 不存在返回 null
+     */
+    public AiModel update(Long id, String displayName,
+                          Double promptPricePerM, Double completionPricePerM,
+                          String currency, Integer contextLength, Boolean enabled,
+                          Integer maxOutputTokens, String inputTypes, String reasoningLevel,
+                          Integer minLevel, Integer tierConcurrency) {
         AiModel m = AiModel.findById(id);
         if (m == null) {
             return null;
@@ -301,6 +364,9 @@ public class ModelService {
         }
         if (minLevel != null) {
             m.setMinLevel(minLevel > 0 ? minLevel : 0);
+        }
+        if (tierConcurrency != null) {
+            m.setTierConcurrency(tierConcurrency > 0 ? tierConcurrency : null);
         }
         if (enabled != null) {
             m.setEnabled(enabled);
@@ -465,6 +531,21 @@ public class ModelService {
     public AiModel updateCardConfig(Long id, String displayName, Integer contextLength,
                                     Integer maxOutputTokens, String inputTypes, String reasoningLevel,
                                     String modelName, Integer minLevel) {
+        return updateCardConfig(id, displayName, contextLength, maxOutputTokens, inputTypes, reasoningLevel,
+                modelName, minLevel, null);
+    }
+
+    /**
+     * 更新服务商卡片「模型展开配置」（含档位并发配额 tierConcurrency，W176 2026-12-29）。
+     * <p>
+     * 组合唯一校验同 {@link #update}；{@code tierConcurrency} null=不改、0=不限制。
+     *
+     * @param tierConcurrency 该档位的并发上限（null=不改）
+     * @return 更新后的实体；id 不存在返回 null
+     */
+    public AiModel updateCardConfig(Long id, String displayName, Integer contextLength,
+                                    Integer maxOutputTokens, String inputTypes, String reasoningLevel,
+                                    String modelName, Integer minLevel, Integer tierConcurrency) {
         AiModel m = AiModel.findById(id);
         if (m == null) {
             return null;
@@ -503,6 +584,9 @@ public class ModelService {
         }
         if (minLevel != null) {
             m.setMinLevel(minLevel > 0 ? minLevel : 0);
+        }
+        if (tierConcurrency != null) {
+            m.setTierConcurrency(tierConcurrency > 0 ? tierConcurrency : null);
         }
         m.save();
         return m;

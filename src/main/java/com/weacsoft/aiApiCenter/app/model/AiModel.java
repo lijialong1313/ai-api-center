@@ -95,6 +95,19 @@ public class AiModel extends BaseModel<AiModel, Long> {
     @Column(name = "min_level")
     private Integer minLevel;
 
+    /**
+     * 档位并发配额（W176 上下文换并发，2026-12-29）。
+     * <p>
+     * 同一底层模型的每个「上下文档位」（context_length + min_level 组合）可单独绑定一个
+     * 并发上限：上下文窗口调小 → KV cache 显存占用小 → 该档位允许的同时请求数更高。
+     * 准入调度按命中档位的该配额分配并发名额（小上下文档多放、大上下文档少放）。
+     * <p>
+     * null=未设置：回退后端自身容量（不启用档位配额，保持 W175 行为）。
+     * 上游 vLLM 的 max-num-seqs 是启动参数，中间件改不了；本字段只控中间件侧准入名额。
+     */
+    @Column(name = "tier_concurrency")
+    private Integer tierConcurrency;
+
     /** 是否参与调度与计费 */
     @Column(name = "enabled")
     private Boolean enabled;
@@ -239,6 +252,9 @@ public class AiModel extends BaseModel<AiModel, Long> {
 
     public Integer getMinLevel() { return minLevel; }
     public void setMinLevel(Integer minLevel) { this.minLevel = minLevel; }
+
+    public Integer getTierConcurrency() { return tierConcurrency; }
+    public void setTierConcurrency(Integer tierConcurrency) { this.tierConcurrency = tierConcurrency; }
 
     public String getInputTypes() { return inputTypes; }
     public void setInputTypes(String inputTypes) { this.inputTypes = inputTypes; }

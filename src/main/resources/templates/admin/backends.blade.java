@@ -194,6 +194,11 @@
                             <input class="md-input" type="number" name="minLevel" value="{{ $m->getMinLevel() }}" min="0" step="1" placeholder="0=不限">
                         </div>
                         <div class="md-field">
+                            <label>档位并发</label>
+                            <input class="md-input" type="number" name="tierConcurrency" value="{{ $m->getTierConcurrency() }}" min="0" step="1" placeholder="空=不限">
+                            <div class="md-hint">该上下文档位的并发上限；上下文调小可调高，空=按后端容量</div>
+                        </div>
+                        <div class="md-field">
                             <label>输入</label>
                             <div class="md-check-row md-card-input-types" data-types="{{ $m->getInputTypes() }}" onchange="mdSyncCardInputTypes(this)">
                                 <label class="md-check-chip"><input type="checkbox" value="text">文本</label>

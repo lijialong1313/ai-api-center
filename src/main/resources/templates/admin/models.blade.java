@@ -139,7 +139,7 @@
             </td>
             <td class="md-cell-actions">
                 <button type="button" class="md-btn md-btn--sm md-btn--tonal"
-                        onclick="mdOpenEditModel({{ $m->getId() }}, {{ json_encode($m->getModelName()) }}, {{ json_encode($m->getDisplayName() ?: '') }}, {{ $m->getPromptPricePerM() !== null ? $m->getPromptPricePerM() : 'null' }}, {{ $m->getCompletionPricePerM() !== null ? $m->getCompletionPricePerM() : 'null' }}, {{ json_encode($m->resolvedCurrency()) }}, {{ $m->getContextLength() !== null ? $m->getContextLength() : 'null' }}, {{ $m->getMaxOutputTokens() !== null ? $m->getMaxOutputTokens() : 'null' }}, {{ json_encode($m->getInputTypes() ?: '') }}, {{ json_encode($m->getReasoningLevel() ?: '') }}, {{ $m->isEnabled() ? 'true' : 'false' }}, {{ $m->getMinLevel() !== null ? $m->getMinLevel() : 'null' }})">
+                        onclick="mdOpenEditModel({{ $m->getId() }}, {{ json_encode($m->getModelName()) }}, {{ json_encode($m->getDisplayName() ?: '') }}, {{ $m->getPromptPricePerM() !== null ? $m->getPromptPricePerM() : 'null' }}, {{ $m->getCompletionPricePerM() !== null ? $m->getCompletionPricePerM() : 'null' }}, {{ json_encode($m->resolvedCurrency()) }}, {{ $m->getContextLength() !== null ? $m->getContextLength() : 'null' }}, {{ $m->getMaxOutputTokens() !== null ? $m->getMaxOutputTokens() : 'null' }}, {{ json_encode($m->getInputTypes() ?: '') }}, {{ json_encode($m->getReasoningLevel() ?: '') }}, {{ $m->isEnabled() ? 'true' : 'false' }}, {{ $m->getMinLevel() !== null ? $m->getMinLevel() : 'null' }}, {{ $m->getTierConcurrency() !== null ? $m->getTierConcurrency() : 'null' }})">
                     编辑
                 </button>
                 <button type="button" class="md-btn md-btn--sm md-btn--danger"
@@ -197,6 +197,10 @@
                 <div class="md-field">
                     <label class="md-label">最低等级</label>
                     <input type="number" name="minLevel" class="md-input" step="1" min="0" placeholder="0=不限，越大要求越高">
+                </div>
+                <div class="md-field">
+                    <label class="md-label">档位并发</label>
+                    <input type="number" name="tierConcurrency" class="md-input" step="1" min="0" placeholder="空=不限，按后端容量">
                 </div>
                 <div class="md-field">
                     <label class="md-label">输入类型</label>
@@ -341,6 +345,7 @@
                 <input type="hidden" name="contextLength" id="editContextLength">
                 <input type="hidden" name="maxOutputTokens" id="editMaxOutput">
                 <input type="hidden" name="minLevel" id="editMinLevel" value="">
+                <input type="hidden" name="tierConcurrency" id="editTierConcurrency" value="">
                 <div class="mec-grid">
                     <div class="md-field">
                         <label class="md-label" for="editDisplayName">显示名称</label>
@@ -373,6 +378,11 @@
                         <label class="md-label" for="editMinLevelText">最低等级</label>
                         <input type="number" class="md-input" id="editMinLevelText" min="0" step="1"
                                placeholder="0=不限，越大要求越高" oninput="mdEditMinLevelChanged(this)">
+                    </div>
+                    <div class="md-field">
+                        <label class="md-label" for="editTierConcurrencyText">档位并发</label>
+                        <input type="number" class="md-input" id="editTierConcurrencyText" min="0" step="1"
+                               placeholder="空=不限，按后端容量" oninput="mdEditTierConcurrencyChanged(this)">
                     </div>
                 </div>
 
@@ -556,6 +566,10 @@
         document.getElementById('editMinLevel').value = el.value.trim();
     };
 
+    window.mdEditTierConcurrencyChanged = function (el) {
+        document.getElementById('editTierConcurrency').value = el.value.trim();
+    };
+
     window.mdEditSubmit = function () {
         var ctx = document.getElementById('editContextPreset').value === 'custom'
             ? document.getElementById('editContextCustom').value
@@ -574,13 +588,19 @@
             mdToast('最低等级必须是非负整数');
             return false;
         }
+        var tierCon = document.getElementById('editTierConcurrencyText').value.trim();
+        if (tierCon !== '' && (isNaN(Number(tierCon)) || Number(tierCon) < 0)) {
+            mdToast('档位并发必须是非负整数');
+            return false;
+        }
         document.getElementById('editMinLevel').value = minLv;
+        document.getElementById('editTierConcurrency').value = tierCon;
         document.getElementById('editContextLength').value = ctx;
         document.getElementById('editMaxOutput').value = out.value;
         return true;
     };
 
-    window.mdOpenEditModel = function (id, name, displayName, promptPrice, completionPrice, currency, contextLength, maxOutput, inputTypes, reasoningLevel, enabled, minLevel) {
+    window.mdOpenEditModel = function (id, name, displayName, promptPrice, completionPrice, currency, contextLength, maxOutput, inputTypes, reasoningLevel, enabled, minLevel, tierConcurrency) {
         document.getElementById('editModelId').value = id;
         document.getElementById('editModelName').value = name;
         document.getElementById('editModelTitle').textContent = displayName || name;
@@ -606,6 +626,9 @@
         var minLv = minLevel !== null && minLevel !== undefined ? String(minLevel) : '';
         document.getElementById('editMinLevelText').value = minLv;
         document.getElementById('editMinLevel').value = minLv;
+        var tierCon = tierConcurrency !== null && tierConcurrency !== undefined ? String(tierConcurrency) : '';
+        document.getElementById('editTierConcurrencyText').value = tierCon;
+        document.getElementById('editTierConcurrency').value = tierCon;
 
         var raw = (inputTypes === null || inputTypes === undefined ? '' : String(inputTypes)).toLowerCase();
         var arr = [];

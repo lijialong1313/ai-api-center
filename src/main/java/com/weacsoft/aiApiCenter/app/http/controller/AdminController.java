@@ -659,6 +659,7 @@ public class AdminController {
         }
         Integer maxOut;
         Integer minLevel;
+        Integer tierConcurrency;
         try {
             maxOut = parseIntOrNull(request.input("maxOutputTokens"));
             if (request.input("maxOutputTokens") != null && maxOut == null) {
@@ -668,10 +669,15 @@ public class AdminController {
             if (request.input("minLevel") != null && minLevel == null) {
                 return ResponseBuilder.error(400, "minLevel 必须是整数");
             }
+            tierConcurrency = parseIntOrNull(request.input("tierConcurrency"));
+            if (request.input("tierConcurrency") != null && tierConcurrency == null) {
+                return ResponseBuilder.error(400, "tierConcurrency 必须是整数");
+            }
             modelService.create(modelName, request.input("displayName"),
                     promptPrice, completionPrice, request.input("currency"),
                     parseBool(request.input("enabled")),
-                    ctxLen, maxOut, request.input("inputTypes"), request.input("reasoningLevel"), minLevel);
+                    ctxLen, maxOut, request.input("inputTypes"), request.input("reasoningLevel"),
+                    minLevel, tierConcurrency);
         } catch (IllegalArgumentException e) {
             return ResponseBuilder.error(400, e.getMessage());
         }
@@ -704,11 +710,16 @@ public class AdminController {
         if (request.input("minLevel") != null && minLevel == null) {
             return ResponseBuilder.error(400, "minLevel 必须是整数");
         }
+        Integer tierConcurrency = parseIntOrNull(request.input("tierConcurrency"));
+        if (request.input("tierConcurrency") != null && tierConcurrency == null) {
+            return ResponseBuilder.error(400, "tierConcurrency 必须是整数");
+        }
         try {
             com.weacsoft.aiApiCenter.app.model.AiModel updated = modelService.update(id, request.input("displayName"),
                     promptPrice, completionPrice, request.input("currency"),
                     ctxLen, parseBool(request.input("enabled")),
-                    maxOut, request.input("inputTypes"), request.input("reasoningLevel"), minLevel);
+                    maxOut, request.input("inputTypes"), request.input("reasoningLevel"),
+                    minLevel, tierConcurrency);
             if (updated == null) {
                 return ResponseBuilder.error(404, "模型不存在");
             }
@@ -777,10 +788,14 @@ public class AdminController {
         if (request.input("minLevel") != null && minLevel == null) {
             return ResponseBuilder.error(400, "minLevel 必须是整数");
         }
+        Integer tierConcurrency = parseIntOrNull(request.input("tierConcurrency"));
+        if (request.input("tierConcurrency") != null && tierConcurrency == null) {
+            return ResponseBuilder.error(400, "tierConcurrency 必须是整数");
+        }
         try {
             AiModel updated = modelService.updateCardConfig(id, request.input("displayName"),
                     contextLength, maxOutput, request.input("inputTypes"), request.input("reasoningLevel"),
-                    request.input("modelName"), minLevel);
+                    request.input("modelName"), minLevel, tierConcurrency);
             if (updated == null) {
                 return ResponseBuilder.error(404, "模型不存在");
             }
