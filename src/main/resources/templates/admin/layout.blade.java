@@ -266,7 +266,7 @@
         .md-dialog-overlay {
             position: fixed; inset: 0; z-index: 100; display: none;
             align-items: center; justify-content: center; padding: 20px;
-            background: rgba(16, 17, 24, 0.45);
+            background: rgba(16, 17, 24, 0.55);
         }
         .md-dialog-overlay.open { display: flex; }
         .md-dialog {
@@ -321,9 +321,12 @@
             display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600;
             color: var(--md-on-surface-variant); margin: 0 0 8px;
         }
+        /* 连接方式/模型两块改为通栏色带：负外边距贴卡片两缘、去圆角，
+           消掉「白卡里套灰盒、灰盒里套白输入框」的同 concentric 嵌套观感（用户报滚动后一层套一层） */
         .provider-rows {
-            background: var(--md-surface-container-high); border-radius: var(--md-radius-md);
-            padding: 6px 14px; display: flex; flex-direction: column;
+            background: var(--md-surface-container-high);
+            margin: 6px -20px; padding: 6px 20px; border-radius: 0;
+            display: flex; flex-direction: column;
         }
         .provider-row {
             display: flex; align-items: center; gap: 12px; padding: 9px 0;
@@ -333,8 +336,9 @@
         .provider-label { flex: 0 0 96px; font-size: 13px; color: var(--md-on-surface-variant); }
         .provider-saved { color: var(--md-success, #1e8e3e); font-size: 12.5px; white-space: nowrap; }
         .provider-models {
-            background: var(--md-surface-container-high); border-radius: var(--md-radius-md);
-            padding: 4px 14px; display: flex; flex-direction: column;
+            background: var(--md-surface-container-high);
+            margin: 4px -20px; padding: 4px 20px; border-radius: 0;
+            display: flex; flex-direction: column;
         }
         .provider-model-row {
             display: flex; align-items: center; gap: 8px; padding: 9px 0;
@@ -344,6 +348,11 @@
         .provider-model-name { font-family: ui-monospace, SFMono-Regular, Consolas, "Courier New", monospace; font-size: 13px; font-weight: 600; }
         .model-config { border-top: 1px dashed rgba(26, 27, 32, 0.15); padding: 12px 0 4px; }
         .provider-footer { margin-top: 14px; }
+        /* 窄屏抽屉 off-canvas 时卡片内边距变 16/14，通栏色带负外边距须同缩，否则出血过头 */
+        @media (max-width: 960px) {
+            .provider-rows { margin-left: -14px; margin-right: -14px; padding-left: 14px; padding-right: 14px; }
+            .provider-models { margin-left: -14px; margin-right: -14px; padding-left: 14px; padding-right: 14px; }
+        }
 
         /* ---------- Toast ---------- */
         #mdToastHost {

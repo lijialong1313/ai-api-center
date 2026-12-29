@@ -461,6 +461,25 @@ class ProviderCardRegressionTest {
     // ==================== 4. 弹窗遮罩无内联 display:none ====================
 
     @Test
+    @DisplayName("⑥ 视觉去嵌套：连接方式/模型两块是通栏色带（负外边距出血），弹窗遮罩加深")
+    void providerBandsAreFullBleedAndScrimDarkened() throws Exception {
+        startUpstream("{}", null);
+        createBackendWithModels("pc-bleed-" + System.nanoTime(),
+                ModelNameList.toJson(List.of("pc-bleed-model")), null);
+
+        String html = page("/admin/backends");
+        // 通栏色带：负外边距贴卡片两缘（卡片内边距 18px 20px → 出血 -20px），去圆角
+        assertThat(html).contains("margin: 6px -20px");
+        assertThat(html).contains("margin: 4px -20px");
+        // 窄屏 off-canvas 时卡片内边距 16px 14px，色带出血须同缩到 -14px
+        assertThat(html).contains(".provider-rows { margin-left: -14px; margin-right: -14px;");
+        assertThat(html).contains(".provider-models { margin-left: -14px; margin-right: -14px;");
+        // 遮罩加深：弹窗打开时前后景分层更清楚（0.45 → 0.55）
+        assertThat(html).contains("background: rgba(16, 17, 24, 0.55)");
+        assertThat(html).doesNotContain("background: rgba(16, 17, 24, 0.45)");
+    }
+
+    @Test
     @DisplayName("④ 遮罩：backends/models 页所有 md-dialog-overlay 均无内联 display:none")
     void dialogsHaveNoInlineDisplayNone() throws Exception {
         // editBackendDialog 是按后端渲染的，必须先建一个后端 fixture，否则页面上没有它
