@@ -54,8 +54,8 @@
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>
                 </button>
             </form>
-            <button type="button" class="md-btn md-btn--sm" title="编辑服务商（含容量/权重与模型清单）" aria-label="编辑服务商"
-                    onclick="mdToggleDialog('editBackendDialog-{{ $backend->getId() }}')">✎ 编辑后端/模型
+            <button type="button" class="md-btn md-btn--sm" title="只编辑服务商连接配置；模型请逐条用模型区的「＋ 添加模型 / 编辑模型」" aria-label="编辑服务商"
+                    onclick="mdToggleDialog('editBackendDialog-{{ $backend->getId() }}')">✎ 编辑后端
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
             </button>
         </div>
@@ -108,10 +108,10 @@
             </div>
         </div>
         <div style="margin-top:8px">
-            <button type="button" class="md-btn md-btn--tonal md-btn--sm" onclick="mdTestBackend({{ $backend->getId() }})">⚡ 测试</button>
-            <button type="button" class="md-btn md-btn--tonal md-btn--sm" onclick="mdSmokeTestBackend({{ $backend->getId() }})">🧪 冒烟测试</button>
             {{-- 卡片四输入（名字/apiKey/接口地址/协议）关联 backendForm-<id>，改了必须点这个才保存 --}}
             <button type="submit" class="md-btn md-btn--sm" form="backendForm-{{ $backend->getId() }}">保存连接</button>
+            <button type="button" class="md-btn md-btn--tonal md-btn--sm" onclick="mdTestBackend({{ $backend->getId() }})">⚡ 测试</button>
+            <button type="button" class="md-btn md-btn--tonal md-btn--sm" onclick="mdSmokeTestBackend({{ $backend->getId() }})">🧪 冒烟测试</button>
         </div>
         {{-- 隐藏的统一保存表单：名字 / apiKey / 接口地址 / 协议 / 主模型 --}}
         <form method="post" action="/admin/backends/update" id="backendForm-{{ $backend->getId() }}">
@@ -126,16 +126,12 @@
             <span style="flex:1"></span>
             {{-- 「获取模型列表」弹窗探测上游清单并追加；discover-models 保留为等价入口（测试/脚本用） --}}
             <button type="button" class="md-btn md-btn--sm" data-discover-url="/admin/backends/discover-models/{{ $backend->getId() }}" onclick="mdOpenFetchModels({{ $backend->getId() }}, this)">⟳ 获取模型列表</button>
-            <button type="button" class="md-btn md-btn--sm" title="手工编辑模型清单与容量/权重" onclick="mdToggleDialog('editBackendDialog-{{ $backend->getId() }}')">✎ 手工编辑模型</button>
+            {{-- W178：逐条结构化「＋ 添加模型」弹窗（模型 ID 必填，字段逐条填写），不再用逗号内联输入 --}}
+            <button type="button" class="md-btn md-btn--sm" onclick="mdToggleDialog('addModelDialog-{{ $backend->getId() }}')">＋ 添加模型</button>
             <span class="md-existing-models" data-existing="{{ $backend->getModelsJson() }}" hidden></span>
         </div>
-        <div class="md-inline-add">
-            <input class="md-input" type="text" id="addModelInput-{{ $backend->getId() }}" placeholder="模型 ID（多个用逗号分隔）"
-                   onkeydown="if(event.key==='Enter'){event.preventDefault();mdAddModel({{ $backend->getId() }}, this)}">
-            <button type="button" class="md-btn md-btn--tonal md-btn--sm" onclick="mdAddModel({{ $backend->getId() }}, this.previousElementSibling)">＋ 添加</button>
-        </div>
         @if(empty($models))
-        <div class="md-hint" style="padding:10px 0">该服务商还没有模型：点「获取模型列表」自动探测，或点「添加」手工填写。</div>
+        <div class="md-hint" style="padding:10px 0">该服务商还没有模型：点「获取模型列表」自动探测，或点「＋ 添加模型」逐条填写。</div>
         @else
         <div class="provider-models">
             @foreach($models as $modelName)
@@ -156,9 +152,17 @@
                     @if($m->getInputTypes() != null && strlen(trim($m->getInputTypes())) > 0)
                     <span class="md-chip md-chip--neutral">{{ $m->getInputTypes() }}</span>
                     @endif
-                    <button type="button" class="md-icon-btn md-icon-btn--sm" title="展开配置" aria-label="展开模型配置"
-                            onclick="mdToggleModelConfig('{{ $backend->getId() }}-{{ $modelName }}')">
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.83L15.17 9 16.58 7.59 12 3 7.41 7.59 8.83 9 12 5.83zm0 12.34L8.83 15 7.42 16.41 12 21l4.59-4.59L15.17 15 12 18.17z"/></svg>
+                    <button type="button" class="md-icon-btn md-icon-btn--sm" title="编辑模型（结构化字段）" aria-label="编辑模型"
+                            onclick="mdOpenEditModel({{ $backend->getId() }}, {{ $m->getId() }}, {{ json_encode($modelName) }}, this)"
+                            data-model-id="{{ $m->getId() }}"
+                            data-display="{{ $m->getDisplayName() }}"
+                            data-context="{{ $m->getContextLength() != null ? $m->getContextLength() : '' }}"
+                            data-maxout="{{ $m->getMaxOutputTokens() != null ? $m->getMaxOutputTokens() : '' }}"
+                            data-mindle="{{ $m->getMinLevel() != null ? $m->getMinLevel() : '' }}"
+                            data-tier="{{ $m->getTierConcurrency() != null ? $m->getTierConcurrency() : '' }}"
+                            data-input="{{ $m->getInputTypes() }}"
+                            data-reason="{{ $m->getReasoningLevel() }}">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
                     </button>
                 @else
                     <span class="md-chip md-chip--neutral">未注册</span>
@@ -169,82 +173,8 @@
                 </button>
             </div>
             @if($m != null)
-            <div class="model-config" id="modelConfig-{{ $backend->getId() }}-{{ $modelName }}" style="display:none">
-                <form method="post" action="/admin/models/card-config">
-                    <input type="hidden" name="id" value="{{ $m->getId() }}">
-                    <div class="md-field--grid">
-                        <div class="md-field">
-                            <label>显示名称</label>
-                            <input class="md-input" type="text" name="displayName" value="{{ $m->getDisplayName() }}">
-                        </div>
-                        <div class="md-field">
-                            <label>模型 ID</label>
-                            <input class="md-input mono" type="text" name="modelName" value="{{ $m->getModelName() }}">
-                        </div>
-                        <div class="md-field">
-                            <label>上下文窗口</label>
-                            <input class="md-input" type="number" name="contextLength" value="{{ $m->getContextLength() }}" min="0" step="1" placeholder="可空">
-                        </div>
-                        <div class="md-field">
-                            <label>最大输出</label>
-                            <input class="md-input" type="number" name="maxOutputTokens" value="{{ $m->getMaxOutputTokens() }}" min="0" step="1" placeholder="可空">
-                        </div>
-                        <div class="md-field">
-                            <label>最低等级</label>
-                            <input class="md-input" type="number" name="minLevel" value="{{ $m->getMinLevel() }}" min="0" step="1" placeholder="0=不限">
-                        </div>
-                        <div class="md-field">
-                            <label>档位并发</label>
-                            <input class="md-input" type="number" name="tierConcurrency" value="{{ $m->getTierConcurrency() }}" min="0" step="1" placeholder="空=不限">
-                            <div class="md-hint">该上下文档位的并发上限；上下文调小可调高，空=按后端容量</div>
-                        </div>
-                        <div class="md-field">
-                            <label>输入</label>
-                            <div class="md-check-row md-card-input-types" data-types="{{ $m->getInputTypes() }}" onchange="mdSyncCardInputTypes(this)">
-                                <label class="md-check-chip"><input type="checkbox" value="text">文本</label>
-                                <label class="md-check-chip"><input type="checkbox" value="image">图片</label>
-                                <input type="hidden" name="inputTypes" value="{{ $m->getInputTypes() }}">
-                            </div>
-                        </div>
-                        <div class="md-field md-field--full">
-                            <div class="md-reasoning-block " data-reasoning-level="{{ $m->getReasoningLevel() }}" oninput="mdStrengthChanged(this)" onchange="mdStrengthChanged(this)">
-                            <div class="md-reasoning-top">
-                                <label>推理</label>
-                                <label class="md-switch" title="开启或关闭支持的思考强度">
-                                    <input type="checkbox" class="md-reasoning-toggle" oninput="event.stopPropagation()" onchange="event.stopPropagation();mdToggleReasoning(this.closest('.md-reasoning-block'))">
-                                    <span class="md-switch-track"></span>
-                                </label>
-                            </div>
-                            <div class="md-reasoning-sub">支持的思考强度</div>
-                            <div class="md-check-row md-strength-chips">
-                                <label class="md-check-chip"><input type="checkbox" data-strength="off">关</label>
-                                <label class="md-check-chip"><input type="checkbox" data-strength="minimal">极低</label>
-                                <label class="md-check-chip"><input type="checkbox" data-strength="low">低</label>
-                                <label class="md-check-chip"><input type="checkbox" data-strength="medium">中</label>
-                                <label class="md-check-chip"><input type="checkbox" data-strength="high">高</label>
-                                <label class="md-check-chip"><input type="checkbox" data-strength="xhigh">超高</label>
-                                <label class="md-check-chip"><input type="checkbox" data-strength="max">最大</label>
-                            </div>
-                            <div class="md-strength-values">
-                            <div class="md-strength-value-row" data-strength-value="off" style="display:none"><span>关</span><input class="md-input" type="text" value=""  placeholder="省略(空)"></div>
-                            <div class="md-strength-value-row" data-strength-value="minimal" style="display:none"><span>极低</span><input class="md-input" type="text" value="minimal" ></div>
-                            <div class="md-strength-value-row" data-strength-value="low" style="display:none"><span>低</span><input class="md-input" type="text" value="low" ></div>
-                            <div class="md-strength-value-row" data-strength-value="medium" style="display:none"><span>中</span><input class="md-input" type="text" value="medium" ></div>
-                            <div class="md-strength-value-row" data-strength-value="high" style="display:none"><span>高</span><input class="md-input" type="text" value="high" ></div>
-                            <div class="md-strength-value-row" data-strength-value="xhigh" style="display:none"><span>超高</span><input class="md-input" type="text" value="xhigh" ></div>
-                            <div class="md-strength-value-row" data-strength-value="max" style="display:none"><span>最大</span><input class="md-input" type="text" value="max" ></div>
-                            </div>
-                            <input type="hidden" name="reasoningLevel" value="{{ $m->getReasoningLevel() }}">
-                        </div>
-                    </div>
-                    </div>
-                    <div class="md-dialog-actions" style="margin-top:8px">
-                        <button type="submit" class="md-btn md-btn--sm">保存配置</button>
-                    </div>
-                </form>
-                <div style="margin-top:6px">
-                    <button type="button" class="md-btn md-btn--sm md-btn--tonal" onclick="mdTestModel({{ $backend->getId() }}, {{ json_encode($m->getModelName()) }}, this)">⚡ 测试模型</button>
-                </div>
+            <div style="margin:4px 0 8px 22px">
+                <button type="button" class="md-btn md-btn--sm md-btn--tonal" onclick="mdTestModel({{ $backend->getId() }}, {{ json_encode($m->getModelName()) }}, this)">⚡ 测试模型</button>
             </div>
             @endif
             @endforeach
@@ -316,13 +246,13 @@
                     <div class="md-field md-field--full">
                         <label>模型区</label>
                         <div class="md-inline-add">
-                            <input class="md-input" type="text" id="createBackendModelInput" placeholder="模型 ID（多个用逗号分隔）"
+                            <input class="md-input" type="text" id="createBackendModelInput" placeholder="模型 ID"
                                    onkeydown="if(event.key==='Enter'){event.preventDefault();mdCreateBackendAddModel(this)}">
                             <button type="button" class="md-btn md-btn--tonal md-btn--sm" onclick="mdCreateBackendAddModel(this.previousElementSibling)">＋ 添加</button>
                         </div>
                         <div class="md-check-row" id="createBackendModelChips" style="margin-top:4px"></div>
                         <input type="hidden" name="models" id="createBackendModelsJson" value="">
-                        <div class="md-hint">模型 ID 可逗号分隔；创建后也可在服务商卡片模型区继续添加</div>
+                        <div class="md-hint">填模型 ID 加入清单；创建后在服务商卡片模型区点「＋ 添加模型」逐条补字段</div>
                     </div>
                 </div>
             </div>
@@ -400,15 +330,171 @@
                             <option value="Ollama" @if($backend->resolvedProtocol() == 'Ollama')selected@endif>Ollama</option>
                         </select>
                     </div>
-                    <div class="md-field md-field--full">
-                        <label>手工编辑模型清单</label>
-                        <input class="md-input" type="text" name="models" value="{{ $backend->getModelsJson() }}" placeholder='["qwen3.8-27b"]'>
-                        <div class="md-hint">该后端承载的模型名：JSON 数组（如 ["qwen3.8-27b"]）或逗号分隔名串；留空=不改，填 [] 清空清单。「获取模型列表」仅追加候选，不覆盖此处手填内容</div>
-                    </div>
+                    {{-- W178：模型清单不再在此手工编辑——卡片模型区「＋ 添加模型 / 编辑模型」逐条维护 --}}
                 </div>
             </div>
             <div class="md-dialog-actions">
                 <button type="button" class="md-btn md-btn--text" onclick="mdToggleDialog('editBackendDialog-{{ $backend->getId() }}')">取消</button>
+                <button type="submit" class="md-btn">保存</button>
+            </div>
+        </form>
+    </div>
+</div>
+@endforeach
+
+{{-- W178「编辑模型」共享弹窗：提交 /admin/backends/backend-model-entry（结构化字段逐条填写）。
+     打开由 mdOpenEditModel(backendId, modelId, modelName, btn) 从按钮 data-* 回填。 --}}
+<div class="md-dialog-overlay" id="modelEditDialog">
+    <div class="md-dialog" role="dialog" aria-modal="true">
+        <div class="md-dialog-title">编辑模型</div>
+        <form method="post" action="/admin/backends/backend-model-entry" id="modelEditForm" onsubmit="return mdSubmitModelEntry(this)">
+            <input type="hidden" name="id" id="modelEditBackendId" value="">
+            <input type="hidden" name="model" id="modelEditModelName" value="">
+            <div class="md-dialog-body" style="margin-bottom:0">
+                <div class="md-field--grid">
+                    <div class="md-field">
+                        <label>模型 ID</label>
+                        <input class="md-input mono" type="text" value="" disabled>
+                        <div class="md-hint">已注册模型；改名请到模型管理页</div>
+                    </div>
+                    <div class="md-field">
+                        <label>显示名称</label>
+                        <input class="md-input" type="text" name="displayName" id="modelEditDisplayName" value="" placeholder="可空">
+                    </div>
+                    <div class="md-field">
+                        <label>上下文窗口</label>
+                        <input class="md-input" type="number" name="contextLength" id="modelEditContext" value="" min="0" step="1" placeholder="可空">
+                    </div>
+                    <div class="md-field">
+                        <label>最大输出</label>
+                        <input class="md-input" type="number" name="maxOutputTokens" id="modelEditMaxOut" value="" min="0" step="1" placeholder="可空">
+                    </div>
+                    <div class="md-field">
+                        <label>最低 Key 等级</label>
+                        <input class="md-input" type="number" name="minLevel" id="modelEditMinLevel" value="" min="0" step="1" placeholder="0=不限">
+                        <div class="md-hint">仅服务等级 ≥ 该值的 Key</div>
+                    </div>
+                    <div class="md-field">
+                        <label>档位并发</label>
+                        <input class="md-input" type="number" name="tierConcurrency" id="modelEditTier" value="" min="0" step="1" placeholder="空=不限">
+                        <div class="md-hint">该上下文档位的并发上限；上下文调小可调高，空=按后端容量</div>
+                    </div>
+                    <div class="md-field md-field--full">
+                        <label>输入类型</label>
+                        <div class="md-check-row md-card-input-types" id="modelEditInputTypes" onchange="mdSyncCardInputTypes(this)">
+                            <label class="md-check-chip"><input type="checkbox" value="text">文本</label>
+                            <label class="md-check-chip"><input type="checkbox" value="image">图片</label>
+                            <input type="hidden" name="inputTypes" id="modelEditInputTypesValue" value="">
+                        </div>
+                    </div>
+                    <div class="md-field md-field--full">
+                        <div class="md-reasoning-block" data-reasoning-level="">
+                            <div class="md-reasoning-top">
+                                <label>推理</label>
+                                <label class="md-switch" title="开启或关闭支持的思考强度">
+                                    <input type="checkbox" class="md-reasoning-toggle" oninput="event.stopPropagation()" onchange="event.stopPropagation();mdToggleReasoning(this.closest('.md-reasoning-block'))">
+                                    <span class="md-switch-track"></span>
+                                </label>
+                            </div>
+                            <div class="md-reasoning-sub">支持的思考强度</div>
+                            <div class="md-check-row md-strength-chips">
+                                <label class="md-check-chip"><input type="checkbox" data-strength="off">关</label>
+                                <label class="md-check-chip"><input type="checkbox" data-strength="minimal">极低</label>
+                                <label class="md-check-chip"><input type="checkbox" data-strength="low">低</label>
+                                <label class="md-check-chip"><input type="checkbox" data-strength="medium">中</label>
+                                <label class="md-check-chip"><input type="checkbox" data-strength="high">高</label>
+                                <label class="md-check-chip"><input type="checkbox" data-strength="xhigh">超高</label>
+                                <label class="md-check-chip"><input type="checkbox" data-strength="max">最大</label>
+                            </div>
+                            <div class="md-strength-values">
+                            <div class="md-strength-value-row" data-strength-value="off" style="display:none"><span>关</span><input class="md-input" type="text" value="" placeholder="省略(空)"></div>\n                            <div class="md-strength-value-row" data-strength-value="minimal" style="display:none"><span>极低</span><input class="md-input" type="text" value="minimal"></div>\n                            <div class="md-strength-value-row" data-strength-value="low" style="display:none"><span>低</span><input class="md-input" type="text" value="low"></div>\n                            <div class="md-strength-value-row" data-strength-value="medium" style="display:none"><span>中</span><input class="md-input" type="text" value="medium"></div>\n                            <div class="md-strength-value-row" data-strength-value="high" style="display:none"><span>高</span><input class="md-input" type="text" value="high"></div>\n                            <div class="md-strength-value-row" data-strength-value="xhigh" style="display:none"><span>超高</span><input class="md-input" type="text" value="xhigh"></div>\n                            <div class="md-strength-value-row" data-strength-value="max" style="display:none"><span>最大</span><input class="md-input" type="text" value="max"></div>
+                            </div>
+                            <input type="hidden" name="reasoningLevel" id="modelEditReasoning" value="">
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="md-dialog-actions">
+                <button type="button" class="md-btn md-btn--text" onclick="mdToggleDialog('modelEditDialog')">取消</button>
+                <button type="submit" class="md-btn">保存</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+{{-- W178 每后端「＋ 添加模型」弹窗：逐条结构化填写（模型 ID 必填），提交同一 backend-model-entry --}}
+@foreach($backends as $backend)
+<div class="md-dialog-overlay" id="addModelDialog-{{ $backend->getId() }}">
+    <div class="md-dialog" role="dialog" aria-modal="true">
+        <div class="md-dialog-title">添加模型</div>
+        <form method="post" action="/admin/backends/backend-model-entry" id="addModelForm-{{ $backend->getId() }}" onsubmit="return mdSubmitModelEntry(this)">
+            <input type="hidden" name="id" value="{{ $backend->getId() }}">
+            <div class="md-dialog-body" style="margin-bottom:0">
+                <div class="md-field--grid">
+                    <div class="md-field md-field--full">
+                        <label>模型 ID <span style="color:var(--md-error,#ba1a1a)">*</span></label>
+                        <input class="md-input mono" type="text" name="model" required placeholder="如 qwen3.8-27b">
+                        <div class="md-hint">与上游 vLLM 的模型名完全一致；自动并入该后端清单，未注册则按下方字段注册</div>
+                    </div>
+                    <div class="md-field">
+                        <label>显示名称</label>
+                        <input class="md-input" type="text" name="displayName" value="" placeholder="可空">
+                    </div>
+                    <div class="md-field">
+                        <label>上下文窗口</label>
+                        <input class="md-input" type="number" name="contextLength" value="" min="0" step="1" placeholder="可空">
+                    </div>
+                    <div class="md-field">
+                        <label>最大输出</label>
+                        <input class="md-input" type="number" name="maxOutputTokens" value="" min="0" step="1" placeholder="可空">
+                    </div>
+                    <div class="md-field">
+                        <label>最低 Key 等级</label>
+                        <input class="md-input" type="number" name="minLevel" value="" min="0" step="1" placeholder="0=不限">
+                        <div class="md-hint">仅服务等级 ≥ 该值的 Key</div>
+                    </div>
+                    <div class="md-field">
+                        <label>档位并发</label>
+                        <input class="md-input" type="number" name="tierConcurrency" value="" min="0" step="1" placeholder="空=不限">
+                        <div class="md-hint">该上下文档位的并发上限；上下文调小可调高，空=按后端容量</div>
+                    </div>
+                    <div class="md-field md-field--full">
+                        <label>输入类型</label>
+                        <div class="md-check-row md-card-input-types" onchange="mdSyncCardInputTypes(this)">
+                            <label class="md-check-chip"><input type="checkbox" value="text" checked>文本</label>
+                            <label class="md-check-chip"><input type="checkbox" value="image">图片</label>
+                            <input type="hidden" name="inputTypes" value="text">
+                        </div>
+                    </div>
+                    <div class="md-field md-field--full">
+                        <div class="md-reasoning-block" data-reasoning-level="">
+                            <div class="md-reasoning-top">
+                                <label>推理</label>
+                                <label class="md-switch" title="开启或关闭支持的思考强度">
+                                    <input type="checkbox" class="md-reasoning-toggle" oninput="event.stopPropagation()" onchange="event.stopPropagation();mdToggleReasoning(this.closest('.md-reasoning-block'))">
+                                    <span class="md-switch-track"></span>
+                                </label>
+                            </div>
+                            <div class="md-reasoning-sub">支持的思考强度</div>
+                            <div class="md-check-row md-strength-chips">
+                                <label class="md-check-chip"><input type="checkbox" data-strength="off">关</label>
+                                <label class="md-check-chip"><input type="checkbox" data-strength="minimal">极低</label>
+                                <label class="md-check-chip"><input type="checkbox" data-strength="low">低</label>
+                                <label class="md-check-chip"><input type="checkbox" data-strength="medium">中</label>
+                                <label class="md-check-chip"><input type="checkbox" data-strength="high">高</label>
+                                <label class="md-check-chip"><input type="checkbox" data-strength="xhigh">超高</label>
+                                <label class="md-check-chip"><input type="checkbox" data-strength="max">最大</label>
+                            </div>
+                            <div class="md-strength-values">
+                            <div class="md-strength-value-row" data-strength-value="off" style="display:none"><span>关</span><input class="md-input" type="text" value="" placeholder="省略(空)"></div>\n                            <div class="md-strength-value-row" data-strength-value="minimal" style="display:none"><span>极低</span><input class="md-input" type="text" value="minimal"></div>\n                            <div class="md-strength-value-row" data-strength-value="low" style="display:none"><span>低</span><input class="md-input" type="text" value="low"></div>\n                            <div class="md-strength-value-row" data-strength-value="medium" style="display:none"><span>中</span><input class="md-input" type="text" value="medium"></div>\n                            <div class="md-strength-value-row" data-strength-value="high" style="display:none"><span>高</span><input class="md-input" type="text" value="high"></div>\n                            <div class="md-strength-value-row" data-strength-value="xhigh" style="display:none"><span>超高</span><input class="md-input" type="text" value="xhigh"></div>\n                            <div class="md-strength-value-row" data-strength-value="max" style="display:none"><span>最大</span><input class="md-input" type="text" value="max"></div>
+                            </div>
+                            <input type="hidden" name="reasoningLevel" value="">
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="md-dialog-actions">
+                <button type="button" class="md-btn md-btn--text" onclick="mdToggleDialog('addModelDialog-{{ $backend->getId() }}')">取消</button>
                 <button type="submit" class="md-btn">保存</button>
             </div>
         </form>
@@ -575,26 +661,68 @@
             .catch(function (err) { btn.disabled = false; mdToast('更新失败：' + (err && err.message ? err.message : err)); });
     };
 
-    // 卡片「添加」：内联输入框（模型 ID，可逗号分隔）+ MD3 添加按钮
-    window.mdAddModel = function (backendId, input) {
-        var el = input || document.getElementById('addModelInput-' + backendId);
-        var name = el ? String(el.value || '').trim() : '';
-        if (!name) { mdToast('请输入模型 ID（多个用逗号分隔）'); if (el) el.focus(); return; }
-        fetch('/admin/backends/update-models', {
+    // ============ W178「编辑模型」/「添加模型」结构化弹窗 ============
+    // 输入类型复选 → hidden inputTypes（text,image）同步（.md-card-input-types 行的 onchange 引用此函数）
+    window.mdSyncCardInputTypes = function (row) {
+        if (!row) return;
+        var picked = [];
+        row.querySelectorAll('input[type="checkbox"]').forEach(function (c) { if (c.checked) picked.push(c.value); });
+        var hidden = row.querySelector('input[type="hidden"]');
+        if (hidden) hidden.value = picked.join(',');
+    };
+
+    // 回填共享「编辑模型」弹窗：从按钮 data-* 读已注册模型的结构化字段
+    window.mdOpenEditModel = function (backendId, modelId, modelName, btn) {
+        var d = btn ? btn.dataset : {};
+        var set = function (id, v) { var el = document.getElementById(id); if (el) el.value = (v === null || v === undefined) ? '' : String(v); };
+        set('modelEditBackendId', backendId);
+        set('modelEditModelName', modelName);
+        set('modelEditDisplayName', d.display);
+        set('modelEditContext', d.context);
+        set('modelEditMaxOut', d.maxout);
+        set('modelEditMinLevel', d.mindle);
+        set('modelEditTier', d.tier);
+        var row = document.getElementById('modelEditInputTypes');
+        var types = String(d.input || '').toLowerCase().split(/[,，\s]+/).filter(Boolean);
+        if (row) {
+            row.querySelectorAll('input[type="checkbox"]').forEach(function (c) { c.checked = types.indexOf(c.value) >= 0; });
+            var hidden = document.getElementById('modelEditInputTypesValue');
+            if (hidden) hidden.value = types.join(',');
+        }
+        // 推理块回填（复用 layout 共享组件：data-reasoning-level 驱动复选 + hidden reasoningLevel）
+        var block = document.querySelector('#modelEditDialog .md-reasoning-block');
+        if (block) {
+            block.setAttribute('data-reasoning-level', String(d.reason || ''));
+            window.mdInitReasoningBlock(block);
+        }
+        mdToggleDialog('modelEditDialog');
+    };
+
+    // 弹窗提交：FormData POST /admin/backends/backend-model-entry，成功后关弹窗并刷新
+    window.mdSubmitModelEntry = function (form) {
+        fetch('/admin/backends/backend-model-entry', {
             method: 'POST',
-            headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: 'id=' + encodeURIComponent(backendId) + '&models=' + encodeURIComponent(name)
+            headers: { 'Accept': 'application/json' },
+            body: new FormData(form)
         }).then(function (r) { return r.json(); }).then(function (j) {
-            if (j && j.success) { el.value = ''; mdToast(j.message || '模型清单已更新'); location.reload(); }
-            else { mdToast('添加失败：' + ((j && j.message) || '未知错误')); }
-        }).catch(function (err) { mdToast('添加失败：' + err); });
+            if (j && j.success) {
+                mdToast(j.message || '已保存');
+                var ov = form.closest('.md-dialog-overlay');
+                if (ov) ov.classList.remove('open');
+                location.reload();
+            } else {
+                mdToast('保存失败：' + ((j && j.message) || '未知错误'));
+            }
+        }).catch(function (err) { mdToast('保存失败：' + err); });
+        return false;
     };
 
     // 新建对话框「模型区」：内联输入框 + MD3 添加按钮，逗号分隔追加到 chips / 隐藏 JSON
     window.mdCreateBackendAddModel = function (input) {
         var raw = String(input.value || '').trim();
-        if (!raw) { mdToast('请输入模型 ID（多个用逗号分隔）'); input.focus(); return; }
-        var parts = raw.split(/[,，\s\n]+/).filter(Boolean);
+        if (!raw) { mdToast('请输入模型 ID'); input.focus(); return; }
+        // W178：创建对话框只收单个模型 ID；多模型逐条添加走卡片「＋ 添加模型」弹窗
+        var parts = [raw];
         var hidden = document.getElementById('createBackendModelsJson');
         var box = document.getElementById('createBackendModelChips');
         var list = [];
@@ -628,14 +756,6 @@
         if (!added) mdToast('模型 ID 已在列表中');
     };
 
-    // 页面初始化：既有配置回填到文本/图片（思考强度由 layout 共享组件初始化）
-    document.querySelectorAll('.md-card-input-types').forEach(function (row) {
-        var types = String(row.getAttribute('data-types') || '').toLowerCase().split(/[,，\s]+/).filter(Boolean);
-        if (!types.length) types = ['text'];
-        row.querySelectorAll('input[type="checkbox"]').forEach(function (c) {
-            c.checked = types.indexOf(c.value) >= 0;
-        });
-    });
     // 卡片「测试」：对主模型发最小补全验证连通
     window.mdTestBackend = function (backendId) {
         mdToast('测试中…');
@@ -696,12 +816,6 @@
         }).catch(function (err) { mdToast('移除失败：' + err); });
     };
 
-    // 模型行展开 / 收起配置面板
-    window.mdToggleModelConfig = function (key) {
-        var el = document.getElementById('modelConfig-' + key);
-        if (!el) return;
-        el.style.display = el.style.display === 'none' ? '' : 'none';
-    };
 })();
 </script>
 

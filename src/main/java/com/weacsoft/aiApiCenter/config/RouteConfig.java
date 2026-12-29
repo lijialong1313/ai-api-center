@@ -141,6 +141,8 @@ public class RouteConfig {
                 protectedAdmin.post("/backends/fetch-models", adminController::fetchBackendModels);
                 protectedAdmin.post("/backends/update-models", adminController::updateBackendModels);
                 protectedAdmin.post("/backends/remove-model", adminController::removeBackendModel);
+                // 逐条结构化「＋ 添加模型 / 编辑模型」（W178）：并入清单 + 注册/更新模型记录
+                protectedAdmin.post("/backends/backend-model-entry", adminController::backendModelEntry);
                 protectedAdmin.post("/backends/test-model", adminController::testBackendModel);
                 // 冒烟测试（用户 2026-12-24 需求）：向所选模型发真实短提示并校验返回内容非空，
                 // 与 /health 探活、只判 HTTP 2xx 的模型测试并列，互不替代。

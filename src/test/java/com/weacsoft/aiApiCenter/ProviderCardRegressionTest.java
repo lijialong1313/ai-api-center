@@ -565,6 +565,104 @@ class ProviderCardRegressionTest {
         assertThat(columnExists("ai_models", "reasoning_level")).isTrue();
     }
 
+    // ==================== 6. W178 结构化「＋ 添加模型 / 编辑模型」 ====================
+
+    @Test
+    @DisplayName("⑦ backend-model-entry：未注册模型一次提交即注册+并入清单；已注册只改字段不动定价；模板含两个弹窗且旧手工编辑已移除")
+    void backendModelEntryRegistersAndMergesStructuredFields() throws Exception {
+        startUpstream("{}", null);
+        String modelName = "pc-entry-" + System.nanoTime();
+        createdModelNames.add(modelName);
+        Long backendId = createBackendWithModels("pc-entry-b-" + System.nanoTime(), "[]", null);
+
+        // ① 未注册模型：结构化字段一次提交 → 注册（未定价、启用）+ 并入清单
+        MvcResult first = mockMvc.perform(post("/admin/backends/backend-model-entry")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("id", String.valueOf(backendId))
+                        .param("model", modelName)
+                        .param("displayName", "PC 入口模型")
+                        .param("contextLength", "65536")
+                        .param("maxOutputTokens", "8192")
+                        .param("inputTypes", "text,image")
+                        .param("reasoningLevel", "high")
+                        .param("minLevel", "1")
+                        .param("tierConcurrency", "3"))
+                .andExpect(status().isOk())
+                .andReturn();
+        String firstBody = body(first);
+        assertThat(firstBody).contains("\"success\":true");
+        assertThat(firstBody).contains("模型已注册并加入清单");
+        assertThat(firstBody).contains("\"registered\":true");
+        assertThat(firstBody).contains(modelName);
+
+        AiModel registered = AiModel.findByModelName(modelName);
+        assertThat(registered).as("未注册模型应被注册").isNotNull();
+        assertThat(registered.getContextLength()).isEqualTo(65536);
+        assertThat(registered.getMaxOutputTokens()).isEqualTo(8192);
+        assertThat(registered.getInputTypes()).isEqualTo("text,image");
+        assertThat(registered.getReasoningLevel()).isEqualTo("high");
+        assertThat(registered.getMinLevel()).isEqualTo(1);
+        assertThat(registered.getTierConcurrency()).isEqualTo(3);
+        assertThat(registered.getEnabled()).isTrue();
+        // 未定价：prompt/completion 单价应为空（create 传 null）
+        assertThat(ModelNameList.parse(BackendPool.findById(backendId).getModelsJson())).contains(modelName);
+
+        // ② 已注册模型再提交：只更新结构化字段，定价/币种保持不动（传 null=不改）
+        Long modelId = registered.getId();
+        MvcResult second = mockMvc.perform(post("/admin/backends/backend-model-entry")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("id", String.valueOf(backendId))
+                        .param("model", modelName)
+                        .param("contextLength", "131072"))
+                .andExpect(status().isOk())
+                .andReturn();
+        String secondBody = body(second);
+        assertThat(secondBody).contains("\"success\":true");
+        assertThat(secondBody).contains("模型配置已更新并加入清单");
+        assertThat(secondBody).contains("\"registered\":false");
+        AiModel updated = AiModel.findByModelName(modelName);
+        assertThat(updated.getId()).isEqualTo(modelId);
+        assertThat(updated.getContextLength()).isEqualTo(131072);
+        assertThat(updated.getDisplayName()).isEqualTo("PC 入口模型");
+
+        // ③ 校验分支：model 缺失 → 400 模型名必填；contextLength 非法 → 400 必须是整数；后端不存在 → 404
+        String noModel = body(mockMvc.perform(post("/admin/backends/backend-model-entry")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("id", String.valueOf(backendId)))
+                .andExpect(status().isBadRequest())
+                .andReturn());
+        assertThat(noModel).contains("模型名必填");
+        String badInt = body(mockMvc.perform(post("/admin/backends/backend-model-entry")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("id", String.valueOf(backendId))
+                        .param("model", modelName)
+                        .param("contextLength", "abc"))
+                .andExpect(status().isBadRequest())
+                .andReturn());
+        assertThat(badInt).contains("必须是整数");
+        String notFound = body(mockMvc.perform(post("/admin/backends/backend-model-entry")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("id", "999999")
+                        .param("model", modelName))
+                .andExpect(status().isNotFound())
+                .andReturn());
+        assertThat(notFound).contains("后端不存在");
+
+        // ④ 模板回归：两个结构化弹窗都渲染、旧「手工编辑模型」内联输入已移除、编辑按钮带 data-* 回填字段
+        String html = page("/admin/backends");
+        String editDiv = extractDiv(html, "modelEditDialog");
+        assertThat(editDiv).doesNotContain("display:none");
+        assertThat(html).contains("id=\"modelEditForm\"");
+        assertThat(html).contains("id=\"addModelForm-" + backendId + "\"");
+        assertThat(html).doesNotContain("手工编辑模型");
+        assertThat(html).doesNotContain("addModelInput-");
+        assertThat(html).doesNotContain("mdAddModel");
+        assertThat(html).doesNotContain("mdToggleModelConfig");
+        assertThat(html).contains("＋ 添加模型");
+        assertThat(html).contains("✎ 编辑后端");
+        assertThat(html).doesNotContain("编辑后端/模型");
+    }
+
     // ==================== 工具方法 ====================
 
     /** 启动进程内模拟 vLLM 上游。requiredKey 非 null 时校验 Authorization 头，不匹配回 401。 */

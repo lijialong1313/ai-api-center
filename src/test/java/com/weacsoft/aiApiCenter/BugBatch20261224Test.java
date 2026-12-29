@@ -130,10 +130,11 @@ class BugBatch20261224Test {
                 com.weacsoft.aiApiCenter.app.service.ModelNameList.toJson(List.of(lower)), null);
 
         String html = page("/admin/backends");
-        // 注册了模型 → 渲染「展开配置」按钮（mdToggleModelConfig）；修复前精确匹配查不到 → 渲染「未注册」chip
-        assertThat(html).as("小写清单名应命中注册表大写名，渲染展开配置按钮而非未注册")
-                .contains("mdToggleModelConfig('" + backendId + "-" + lower + "')");
-        assertThat(html).doesNotContain("mdToggleModelConfig('" + backendId + "-" + upper + "')");
+        // W178：注册了模型 → 渲染「编辑模型」按钮（mdOpenEditModel，data-* 回填）；
+        // 修复前精确匹配查不到 → 渲染「未注册」chip。断言换成 W178 的按钮标记。
+        assertThat(html).as("小写清单名应命中注册表大写名，渲染编辑模型按钮而非未注册")
+                .contains("mdOpenEditModel(" + backendId + "," );
+        assertThat(html).doesNotContain("mdOpenEditModel(" + backendId + ", " + upper);
         // 该清单名不应出现「未注册」chip（说明命中了注册表）
         String rowHtml = extractRow(html, lower);
         assertThat(rowHtml).as("命中的模型行不应是未注册").doesNotContain("未注册");
