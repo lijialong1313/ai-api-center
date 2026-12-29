@@ -89,6 +89,24 @@ public class RequestLogService {
                        Long waitMillis, Long execMillis, Boolean abandoned,
                        Integer promptTokens, Integer completionTokens,
                        String model, Double cost) {
+        record(apiKeyId, ownerId, keyHash, sessionId, outcome, httpStatus, backendId,
+                waitMillis, execMillis, abandoned, promptTokens, completionTokens, model, cost, null);
+    }
+
+    /**
+     * 落一行请求日志（带来源 IP，W181 调用流水）。写失败静默。
+     * <p>
+     * 在 {@link #record(Long, Long, String, String, String, Integer, String, Long, Long, Boolean, Integer, Integer, String, Double)}
+     * 基础上追加 {@code clientIp}（请求来源 IP）。可空：解析失败或历史调用传 null，落库为 null，
+     * 后台「调用流水」页显示「—」。
+     *
+     * @param clientIp 来源 IP（可空）
+     */
+    public void record(Long apiKeyId, Long ownerId, String keyHash, String sessionId,
+                       String outcome, Integer httpStatus, String backendId,
+                       Long waitMillis, Long execMillis, Boolean abandoned,
+                       Integer promptTokens, Integer completionTokens,
+                       String model, Double cost, String clientIp) {
         try {
             RequestLog entry = new RequestLog();
             entry.setApiKeyId(apiKeyId);
@@ -105,6 +123,7 @@ public class RequestLogService {
             entry.setCompletionTokens(completionTokens == null ? 0 : completionTokens);
             entry.setModel(model);
             entry.setCost(cost);
+            entry.setClientIp(clientIp);
             entry.save();
         } catch (Exception e) {
             log.warn("[request-log] 落库失败（已静默，不影响请求）: outcome={} err={}", outcome, e.getMessage());

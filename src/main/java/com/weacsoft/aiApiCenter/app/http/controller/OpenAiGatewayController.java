@@ -188,9 +188,11 @@ public class OpenAiGatewayController {
 
         // 不合法请求埋点（需求 6）：携带合法 API Key 但缺 x-session-id 的会话型请求
         // 仍按匿名网关语义放行；这里只记录 ILLEGAL 供管理员统计，不改变行为。
+        // 来源 IP（W181 调用流水）：所有埋点共用，在鉴权后立即解析一次。
+        final String clientIp = resolveClientIp(request);
         if (anonymous) {
             requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
-                    null, "ILLEGAL_NO_SESSION", null, null, null, null, null, null, null, null, null);
+                    null, "ILLEGAL_NO_SESSION", null, null, null, null, null, null, null, null, null, clientIp);
         }
 
         // ---------- 3. 请求规模估算（先于准入：拒绝时的 Retry-After 依赖它） ----------
@@ -230,7 +232,7 @@ public class OpenAiGatewayController {
                 String tierReason = "模型 " + requestModel + " 需要更高的 Key 等级（当前 level="
                         + apiKey.getLevel() + "），请联系管理员提升等级或改用其他模型";
                 requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
-                        sessionId, "REJECTED", 403, null, null, null, null, null, null, requestModel, null);
+                        sessionId, "REJECTED", 403, null, null, null, null, null, null, requestModel, null, clientIp);
                 return ResponseBuilder.raw()
                         .status(403)
                         .contentType("application/json;charset=utf-8")
@@ -257,7 +259,7 @@ public class OpenAiGatewayController {
                         apiKey.getId(), apiKey.getRpmLimit(), apiKey.getTpmLimit(), apiKey.getQuotaTokens());
                 if (!cachedLimit.allowed()) {
                     requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
-                            sessionId, "REJECTED", 429, null, null, null, null, null, null);
+                            sessionId, "REJECTED", 429, null, null, null, null, null, null, null, null, clientIp);
                     return rateLimited(cachedLimit);
                 }
                 // check 放行时预占了 RPM 名额（token=0），必须回填真实 usage——
@@ -291,7 +293,7 @@ public class OpenAiGatewayController {
             int httpStatus = terminalRejectionStatus(decision);
             requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
                     sessionId, "REJECTED", httpStatus, null, null, null, null,
-                    null, null, requestModel, null);
+                    null, null, requestModel, null, clientIp);
             return anonymous ? rejected(decision) : busy(decision);
         }
 
@@ -304,7 +306,7 @@ public class OpenAiGatewayController {
             scheduler.release(requestId);
             requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
                     sessionId, "REJECTED", 429, null, null, null, null,
-                    null, null, requestModel, null);
+                    null, null, requestModel, null, clientIp);
             return rateLimited(limitResult);
         }
 
@@ -357,7 +359,7 @@ public class OpenAiGatewayController {
                 long elapsed = Math.max(0L, (System.nanoTime() - decisionStartAt[0]) / 1_000_000L);
                 requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
                         sessionId, "FORWARD_ERROR", 502, currentBackend.getBackendId(), elapsed, 0L, null,
-                        null, null, requestModel, null);
+                        null, null, requestModel, null, clientIp);
                 return ResponseBuilder.error(502, "构造转发请求失败");
             }
 
@@ -421,7 +423,7 @@ public class OpenAiGatewayController {
             long elapsed = Math.max(0L, (System.nanoTime() - decisionStartAt[0]) / 1_000_000L);
             requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
                     sessionId, "FORWARD_ERROR", 502, currentBackend.getBackendId(), elapsed, 0L, null,
-                    null, null, requestModel, null);
+                    null, null, requestModel, null, clientIp);
             return ResponseBuilder.error(502, "转发到后端失败：" + currentBackend.getBackendId());
         }
 
@@ -448,7 +450,7 @@ public class OpenAiGatewayController {
                 scheduler.release(requestId, elapsed);
                 requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
                         sessionId, "FORWARD_ERROR", 502, currentBackend.getBackendId(), elapsed, 0L, null,
-                        null, null, requestModel, null);
+                        null, null, requestModel, null, clientIp);
                 return ResponseBuilder.error(502, "读取上游响应失败");
             }
             long elapsedMillis = Math.max(0L, (System.nanoTime() - attemptStartedAt[0]) / 1_000_000L);
@@ -461,7 +463,7 @@ public class OpenAiGatewayController {
             requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
                     finalSessionId, "ADMITTED", status, currentBackend.getBackendId(),
                     admittedWaitMillis, elapsedMillis, false,
-                    usage.promptTokens(), usage.completionTokens(), requestModel, cost);
+                    usage.promptTokens(), usage.completionTokens(), requestModel, cost, clientIp);
             // token 用量回填（功能二）：TPM 窗口与日配额累计真实 token 数（功能一解析值）
             rateLimitService.recordUsage(limitResult, apiKey.getId(), usage.total(), apiKey.getQuotaTokens());
             // 响应写入缓存（功能三）：仅满足缓存条件（cacheKey 非 null）且 2xx 时缓存
@@ -657,7 +659,7 @@ public class OpenAiGatewayController {
                 requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
                         finalSessionId, "ADMITTED", status, servedBackend[0].getBackendId(),
                         admittedWaitMillis, elapsedMillis, false,
-                        usageHolder[0], usageHolder[1], requestModel, streamCost);
+                        usageHolder[0], usageHolder[1], requestModel, streamCost, clientIp);
                 // token 用量回填（功能二 × 功能一）：TPM 窗口与日配额累计真实 token 数
                 rateLimitService.recordUsage(limitResult, apiKey.getId(),
                         usageHolder[0] + usageHolder[1], apiKey.getQuotaTokens());
@@ -1023,6 +1025,40 @@ public class OpenAiGatewayController {
             return token.isEmpty() ? null : token;
         }
         return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    /**
+     * 解析请求来源 IP（W181 调用流水的「IP」列）。
+     * <p>
+     * 优先级与 {@link com.weacsoft.aiApiCenter.app.http.controller.LoginController} 的
+     * 反代转发头处理一致：{@code X-Forwarded-For} 可能是逗号分隔链（多级代理），
+     * 取最左侧 token（客户端侧原始值）；其次 {@code X-Real-IP}；最后
+     * {@code remoteAddr}。生产部署在 nginx 反代后，真实客户端 IP 在转发头里。
+     * servlet 不可用或全部缺失时返回 null（落库 null，页面显示「—」）。
+     */
+    private static String resolveClientIp(Request request) {
+        try {
+            jakarta.servlet.http.HttpServletRequest servletRequest = request.getRequest();
+            if (servletRequest == null) {
+                return null;
+            }
+            String xff = servletRequest.getHeader("X-Forwarded-For");
+            if (xff != null && !xff.isBlank()) {
+                String first = xff.split(",")[0].trim();
+                if (!first.isEmpty()) {
+                    return first;
+                }
+            }
+            String xri = servletRequest.getHeader("X-Real-IP");
+            if (xri != null && !xri.isBlank()) {
+                return xri.trim();
+            }
+            String remote = servletRequest.getRemoteAddr();
+            return remote == null || remote.isBlank() ? null : remote.trim();
+        } catch (Exception e) {
+            log.debug("[gateway] 解析来源 IP 失败（忽略）: {}", e.getMessage());
+            return null;
+        }
     }
 
     /**

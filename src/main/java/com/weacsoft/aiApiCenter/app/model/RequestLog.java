@@ -102,6 +102,14 @@ public class RequestLog extends BaseModel<RequestLog, Long> {
     @Column(name = "cost")
     private Double cost;
 
+    /**
+     * 来源 IP（W181 调用流水）：网关入口解析（X-Forwarded-For 最左 → X-Real-IP → remoteAddr）。
+     * <p>
+     * 可空：历史行与解析失败的行为 null，页面显示「—」。
+     */
+    @Column(name = "client_ip")
+    private String clientIp;
+
     @Column(name = "created_at", fill = TimestampFill.CreatedTimeStringFill.class)
     private String createdAt;
 
@@ -150,6 +158,8 @@ public class RequestLog extends BaseModel<RequestLog, Long> {
     public void setModel(String model) { this.model = model; }
     public Double getCost() { return cost; }
     public void setCost(Double cost) { this.cost = cost; }
+    public String getClientIp() { return clientIp; }
+    public void setClientIp(String clientIp) { this.clientIp = clientIp; }
     public String getCreatedAt() { return createdAt; }
     public void setCreatedAt(String createdAt) { this.createdAt = createdAt; }
     public String getUpdatedAt() { return updatedAt; }

@@ -14,6 +14,8 @@ import com.weacsoft.aiApiCenter.app.service.ModelValidation;
 import com.weacsoft.aiApiCenter.app.service.StatsService;
 import com.weacsoft.aiApiCenter.app.service.SettingService;
 import com.weacsoft.aiApiCenter.app.service.HealthCheckScheduler;
+import com.weacsoft.aiApiCenter.app.service.UsageLogService;
+import com.weacsoft.aiApiCenter.app.model.RequestLog;
 import com.weacsoft.aiApiCenter.app.model.AccessRequest;
 import com.weacsoft.aiApiCenter.app.model.Setting;
 import com.weacsoft.aiApiCenter.app.service.SchedulerConfigCache;
@@ -50,6 +52,7 @@ public class AdminController {
     private final StatsService statsService;
     private final SettingService settingService;
     private final HealthCheckScheduler healthCheckScheduler;
+    private final UsageLogService usageLogService;
 
     public AdminController(ApiKeyService apiKeyService,
                            BackendPoolService backendPoolService,
@@ -61,7 +64,8 @@ public class AdminController {
                            ModelService modelService,
                            StatsService statsService,
                            SettingService settingService,
-                           HealthCheckScheduler healthCheckScheduler) {
+                           HealthCheckScheduler healthCheckScheduler,
+                           UsageLogService usageLogService) {
         this.apiKeyService = apiKeyService;
         this.backendPoolService = backendPoolService;
         this.configCache = configCache;
@@ -73,6 +77,7 @@ public class AdminController {
         this.statsService = statsService;
         this.settingService = settingService;
         this.healthCheckScheduler = healthCheckScheduler;
+        this.usageLogService = usageLogService;
     }
 
     // ==================== 首页 ====================
@@ -1290,6 +1295,140 @@ public class AdminController {
     public Response runHealthCheck(Request request) {
         healthCheckScheduler.probeAll();
         return ResponseBuilder.redirect("/admin/settings?message=" + urlEncode("已触发一次健康巡检"));
+    }
+
+    // ==================== 调用流水与使用记录（W181） ====================
+
+    /**
+     * 调用流水页：按 API Key 维度聚合 + 全站逐条明细。
+     * <p>
+     * 筛选参数：{@code outcome}（状态）、{@code model}（模型）、{@code key}（Key 主键，
+     * 传了则只看该 Key 的明细）、{@code page}（页码，1 起）。顶部统计卡与参考站
+     * 「调用流水」对应：调用总数 / 成功 / 失败 / 超时 / 总 token / 输入 / 输出 token。
+     */
+    public Response usage(Request request) {
+        String outcome = trimToNull(request.query("outcome"));
+        String model = trimToNull(request.query("model"));
+        String keyParam = trimToNull(request.query("key"));
+        int page = parseIntOrDefault(request.query("page"), 1);
+
+        UsageLogService.Totals totals = usageLogService.totals();
+        Map<Long, UsageLogService.KeyUsage> byKey = usageLogService.byApiKey();
+        // 模型下拉选项：流水里出现过的模型（去重，含空值归为「未指定模型」）
+        List<String> modelOptions = usageLogService.exportAll(null, null).stream()
+                .map(r -> r.getModel() == null || r.getModel().isBlank() ? "(未指定模型)" : r.getModel())
+                .distinct()
+                .sorted()
+                .toList();
+
+        // URL 安全的预编码查询值（outcome/model/key 均为 ASCII 枚举或数字，
+        // 但导出/分页链接直接拼接，统一编码防意外字符破坏 href）
+        String outcomeQ = urlEncode(outcome == null ? "" : outcome);
+        String modelQ = urlEncode(model == null ? "" : model);
+        String keyQ = urlEncode(keyParam == null ? "" : keyParam);
+
+        UsageLogService.PageResult detail;
+        UsageLogService.KeyUsage selectedKey = null;
+        if (keyParam != null) {
+            Long keyId = parseLong(keyParam);
+            detail = keyId == null
+                    ? new UsageLogService.PageResult(List.of(), 0, 1, 1)
+                    : usageLogService.detail(keyId, outcome, model, page);
+            selectedKey = keyId == null ? null : byKey.get(keyId);
+        } else {
+            detail = usageLogService.all(outcome, model, page);
+        }
+
+        return ResponseBuilder.view("admin.usage", ResponseBuilder.map(
+                "title", "调用流水",
+                "user", currentAdmin.ofOrAnonymous(request),
+                "totals", totals,
+                "byKey", byKey,
+                "detail", detail,
+                "selectedKey", selectedKey,
+                "modelOptions", modelOptions,
+                "outcome", outcome,
+                "model", model,
+                "keyParam", keyParam,
+                "outcomeQ", outcomeQ,
+                "modelQ", modelQ,
+                "keyQ", keyQ,
+                "retentionDays", com.weacsoft.aiApiCenter.app.service.RequestLogService.RETENTION_DAYS,
+                "message", request.query("message"),
+                "active", "usage"
+        ));
+    }
+
+    /**
+     * 导出当前筛选条件下的全部流水为 CSV（参考站「导出记录」）。
+     * <p>
+     * 带 BOM 的 UTF-8（Excel 直接打开不乱码）；列：时间 / Key / 模型 / 状态 /
+     * HTTP 状态 / 输入 token / 输出 token / 费用 / 耗时 ms / 来源 IP。
+     * 上限 {@link UsageLogService#MAX_LOAD} 条（防极端数据量拖垮响应）。
+     */
+    public Response usageExport(Request request) {
+        String outcome = trimToNull(request.query("outcome"));
+        String model = trimToNull(request.query("model"));
+        List<RequestLog> rows = usageLogService.exportAll(outcome, model);
+        Map<Long, UsageLogService.KeyUsage> byKey = usageLogService.byApiKey();
+
+        StringBuilder csv = new StringBuilder("\uFEFF");   // BOM：Excel 识别 UTF-8
+        csv.append("时间,Key,模型,状态,HTTP状态,输入token,输出token,费用,耗时ms,来源IP\n");
+        for (RequestLog r : rows) {
+            UsageLogService.KeyUsage u = r.getApiKeyId() == null ? null : byKey.get(r.getApiKeyId());
+            csv.append(csvField(r.getCreatedAt()))
+                    .append(',')
+                    .append(csvField(u == null ? "" : u.label))
+                    .append(',')
+                    .append(csvField(r.getModel()))
+                    .append(',')
+                    .append(csvField(r.getOutcome()))
+                    .append(',')
+                    .append(r.getHttpStatus() == null ? "" : r.getHttpStatus())
+                    .append(',')
+                    .append(r.getPromptTokens())
+                    .append(',')
+                    .append(r.getCompletionTokens())
+                    .append(',')
+                    .append(r.getCost() == null ? "" : String.format("%.6f", r.getCost()))
+                    .append(',')
+                    .append(r.getExecMillis() == null ? "" : r.getExecMillis())
+                    .append(',')
+                    .append(csvField(r.getClientIp()))
+                    .append('\n');
+        }
+        String filename = "usage-" + java.time.LocalDate.now() + ".csv";
+        return ResponseBuilder.raw()
+                .status(200)
+                .contentType("text/csv;charset=utf-8")
+                .header("Content-Disposition", "attachment; filename=\"" + filename + "\"")
+                .body(csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    /** CSV 字段转义：含逗号/引号/换行时用引号包裹，内部引号翻倍 */
+    private static String csvField(String value) {
+        if (value == null) {
+            return "";
+        }
+        if (value.contains(",") || value.contains("\"") || value.contains("\n")) {
+            return "\"" + value.replace("\"", "\"\"") + "\"";
+        }
+        return value;
+    }
+
+    private static String trimToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private static int parseIntOrDefault(String value, int fallback) {
+        if (value == null || value.isBlank()) {
+            return fallback;
+        }
+        try {
+            return Integer.parseInt(value.trim());
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
     }
 
     // ==================== 工具方法 ====================

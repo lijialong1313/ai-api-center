@@ -172,6 +172,10 @@ public class RouteConfig {
                 protectedAdmin.get("/stats", adminController::stats);
                 protectedAdmin.post("/stats/purge", adminController::purgeStats);
 
+                // 调用流水与使用记录（W181）：按 API Key 维度聚合 + 逐条明细 + CSV 导出
+                protectedAdmin.get("/usage", adminController::usage);
+                protectedAdmin.get("/usage/export", adminController::usageExport);
+
                 // 系统设置（需求 3/4）
                 protectedAdmin.get("/settings", adminController::settings);
                 protectedAdmin.post("/settings/save", adminController::saveSetting);
