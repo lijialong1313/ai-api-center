@@ -651,6 +651,90 @@ public class AdminController {
     }
 
     /**
+     * W178 逐条结构化「＋ 添加模型 / 编辑模型」：一次提交同时完成两件事——
+     * ① 把模型名并入该服务商的模型清单；② 该模型未注册则按提交的结构化字段注册
+     * （未定价、启用），已注册则只更新结构化字段（定价/币种/启停保持不动）。
+     * <p>
+     * 提交格式：{@code id}（后端主键）+ {@code model}（模型 ID，必填）+
+     * {@code displayName / contextLength / maxOutputTokens / inputTypes / reasoningLevel /
+     * minLevel / tierConcurrency}（均可空；null=不改，与 ModelService.update 语义一致）。
+     */
+    public Response backendModelEntry(Request request) {
+        Long id = parseLong(request.input("id"));
+        if (id == null) {
+            return ResponseBuilder.error(400, "缺少 id");
+        }
+        String model = request.input("model");
+        if (model == null || model.isBlank()) {
+            return ResponseBuilder.error(400, "模型名必填");
+        }
+        model = model.trim();
+        Integer contextLength = parseIntOrNull(request.input("contextLength"));
+        if (request.input("contextLength") != null && contextLength == null) {
+            return ResponseBuilder.error(400, "contextLength 必须是整数");
+        }
+        Integer maxOutputTokens = parseIntOrNull(request.input("maxOutputTokens"));
+        if (request.input("maxOutputTokens") != null && maxOutputTokens == null) {
+            return ResponseBuilder.error(400, "maxOutputTokens 必须是整数");
+        }
+        Integer minLevel = parseIntOrNull(request.input("minLevel"));
+        if (request.input("minLevel") != null && minLevel == null) {
+            return ResponseBuilder.error(400, "minLevel 必须是整数");
+        }
+        Integer tierConcurrency = parseIntOrNull(request.input("tierConcurrency"));
+        if (request.input("tierConcurrency") != null && tierConcurrency == null) {
+            return ResponseBuilder.error(400, "tierConcurrency 必须是整数");
+        }
+        BackendPool updated = backendPoolService.updateBackendModels(id, java.util.List.of(model));
+        if (updated == null) {
+            return ResponseBuilder.error(404, "后端不存在");
+        }
+        com.weacsoft.aiApiCenter.app.model.AiModel existing =
+                com.weacsoft.aiApiCenter.app.model.AiModel.findByModelName(model);
+        try {
+            if (existing == null) {
+                modelService.create(
+                        model,
+                        request.input("displayName"),
+                        null, null,
+                        "CNY",
+                        true,
+                        contextLength,
+                        maxOutputTokens,
+                        request.input("inputTypes"),
+                        request.input("reasoningLevel"),
+                        minLevel,
+                        tierConcurrency
+                );
+            } else {
+                modelService.update(
+                        existing.getId(),
+                        request.input("displayName"),
+                        null, null,
+                        null,
+                        contextLength,
+                        null,
+                        maxOutputTokens,
+                        request.input("inputTypes"),
+                        request.input("reasoningLevel"),
+                        minLevel,
+                        tierConcurrency
+                );
+            }
+        } catch (IllegalArgumentException e) {
+            return ResponseBuilder.error(400, e.getMessage());
+        }
+        java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("success", true);
+        out.put("model", model);
+        out.put("modelId", existing != null ? existing.getId() : null);
+        out.put("registered", existing == null);
+        out.put("models", com.weacsoft.aiApiCenter.app.service.ModelNameList.parse(updated.getModelsJson()));
+        out.put("message", existing == null ? "模型已注册并加入清单" : "模型配置已更新并加入清单");
+        return ResponseBuilder.json(out);
+    }
+
+    /**
      * 「测试模型」：向该服务商发一次最小 chat 补全（max_tokens=1）验证模型可用，
      * 结果如实返回（不写库）。提交格式：{@code id} + {@code model}。
      */
