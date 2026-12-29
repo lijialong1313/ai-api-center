@@ -65,6 +65,15 @@ public class ApiKey extends BaseModel<ApiKey, Long> {
     private Integer level;
 
     /**
+     * 该 Key 允许的最大上下文长度（W199，2026-12-30）。
+     * <p>
+     * {@code null} 或 {@code <= 0} 表示不限；正数时 /v1/models 只暴露
+     * {@code context_length <= max_context_length} 的档位，选档也已该值为上限。
+     */
+    @Column(name = "max_context_length")
+    private Integer maxContextLength;
+
+    /**
      * 会话并发上限，默认 1，即同一 {@code x-session-id} 最多允许几个请求同时处于「转发到 vLLM」状态。
      * <p>
      * 1 = 严格串行（旧版语义）；N &gt; 1 时同一会话最多 N 个请求并行，超出部分被 503 拒绝并引导重试。
@@ -202,6 +211,9 @@ public class ApiKey extends BaseModel<ApiKey, Long> {
 
     public Integer getLevel() { return level == null ? 0 : level; }
     public void setLevel(Integer level) { this.level = level; }
+
+    public Integer getMaxContextLength() { return maxContextLength; }
+    public void setMaxContextLength(Integer maxContextLength) { this.maxContextLength = maxContextLength; }
 
     /** 会话并发上限，未设置视为 1（严格串行） */
     public int getConcurrency() { return concurrency == null ? 1 : Math.max(1, concurrency); }

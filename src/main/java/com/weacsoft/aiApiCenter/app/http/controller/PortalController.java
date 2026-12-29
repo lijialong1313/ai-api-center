@@ -39,13 +39,24 @@ public class PortalController {
     private final AccessRequestService accessRequestService;
     private final ApiKeyService apiKeyService;
     private final CurrentAdmin currentAdmin;
+    private final com.weacsoft.aiApiCenter.app.service.ModelVisibilityService modelVisibilityService;
 
     public PortalController(AccessRequestService accessRequestService,
                             ApiKeyService apiKeyService,
                             CurrentAdmin currentAdmin) {
+        this(accessRequestService, apiKeyService, currentAdmin, null);
+    }
+
+    /** 完整构造（W199 注入 ModelVisibilityService） */
+    @org.springframework.beans.factory.annotation.Autowired
+    public PortalController(AccessRequestService accessRequestService,
+                            ApiKeyService apiKeyService,
+                            CurrentAdmin currentAdmin,
+                            com.weacsoft.aiApiCenter.app.service.ModelVisibilityService modelVisibilityService) {
         this.accessRequestService = accessRequestService;
         this.apiKeyService = apiKeyService;
         this.currentAdmin = currentAdmin;
+        this.modelVisibilityService = modelVisibilityService;
     }
 
     /** 门户首页：申请入口 + 我的申请 + 我的 Key。 */
@@ -62,6 +73,9 @@ public class PortalController {
         List<com.weacsoft.aiApiCenter.app.model.ApiKey> myKeys =
                 apiKeyService.listByOwner(me.getId());
 
+        // W199：申请下拉只展示当前用户按其最高 Key 等级可见的模型（不泄露后端清单）
+        java.util.List<String> selectableModels = selectableModels(myKeys);
+
         return ResponseBuilder.view("portal.index", ResponseBuilder.map(
                 "title", "我的申请",
                 "user", me,
@@ -74,7 +88,9 @@ public class PortalController {
                                 .equals(r.getStatus())).count(),
                 "keys", myKeys,
                 "keyTotal", myKeys.size(),
-                "models", accessRequestService.availableModels(),
+                "models", selectableModels,
+                "visibleModels", modelVisibilityService != null
+                        ? modelVisibilityService.visibleModelsFor(probeKey(myKeys)) : java.util.Collections.emptyList(),
                 "message", message,
                 "active", "portal"
         ));
@@ -111,6 +127,36 @@ public class PortalController {
 
     private Response redirectHome(Request request) {
         return ResponseBuilder.redirect("/portal");
+    }
+
+    private static com.weacsoft.aiApiCenter.app.model.ApiKey probeKey(
+            List<com.weacsoft.aiApiCenter.app.model.ApiKey> myKeys) {
+        com.weacsoft.aiApiCenter.app.model.ApiKey probe = new com.weacsoft.aiApiCenter.app.model.ApiKey();
+        int level = 0;
+        for (com.weacsoft.aiApiCenter.app.model.ApiKey k : myKeys) {
+            if (k != null && !Boolean.FALSE.equals(k.getEnabled())
+                    && k.getLevel() != null && k.getLevel() > level) {
+                level = k.getLevel();
+            }
+        }
+        probe.setLevel(level);
+        probe.setMaxContextLength(null);
+        return probe;
+    }
+
+    private java.util.List<String> selectableModels(
+            List<com.weacsoft.aiApiCenter.app.model.ApiKey> myKeys) {
+        if (modelVisibilityService == null) {
+            return accessRequestService.availableModels();
+        }
+        java.util.List<String> names = new java.util.ArrayList<>();
+        for (java.util.Map<String, Object> entry : modelVisibilityService.visibleModelsFor(probeKey(myKeys))) {
+            Object id = entry.get("id");
+            if (id != null) {
+                names.add(String.valueOf(id));
+            }
+        }
+        return names.isEmpty() ? accessRequestService.availableModels() : names;
     }
 
     private static void putFlash(Request request, String message) {

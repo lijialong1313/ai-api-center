@@ -199,6 +199,11 @@
                         <input class="md-input" type="number" id="newKeyTpm" name="tpmLimit" value="0" min="0">
                         <div class="md-hint">每分钟 token 数上限，0=不限；超限 429</div>
                     </div>
+                    <div class="md-field md-field--full">
+                        <label for="newKeyMaxContext">最大上下文长度（tokens）</label>
+                        <input class="md-input" type="number" id="newKeyMaxContext" name="maxContextLength" value="" min="0" placeholder="留空=不限">
+                        <div class="md-hint">W199：限制该 Key 可见及可用的最大上下文档位；留空=不限</div>
+                    </div>
                 </div>
             </div>
             <div class="md-dialog-actions">
@@ -252,6 +257,11 @@
                         <label>TPM（每分钟 token 数）</label>
                         <input class="md-input" type="number" name="tpmLimit" value="{{ $key->getTpmLimit() }}" min="0">
                         <div class="md-hint">每分钟 token 数上限，0=不限；超限 429</div>
+                    </div>
+                    <div class="md-field md-field--full">
+                        <label>最大上下文长度（tokens）</label>
+                        <input class="md-input" type="number" name="maxContextLength" value="{{ $key->getMaxContextLength() }}" min="0" placeholder="留空=不限">
+                        <div class="md-hint">W199：限制该 Key 可见及可用的最大上下文档位；留空=不限</div>
                     </div>
                 </div>
             </div>

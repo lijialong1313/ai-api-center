@@ -115,6 +115,9 @@ public class OpenAiGatewayController {
     private final AdmissionState admissionState;
     /** 同模型多上下文档位选档（W175 2026-12-29）：按 Key 等级在启用档位中选上下文最大者 */
     private final com.weacsoft.aiApiCenter.app.service.ModelService modelService;
+
+    /** 用户可见模型视图（W199 同名模型聚合与权限） */
+    private final com.weacsoft.aiApiCenter.app.service.ModelVisibilityService modelVisibilityService;
     /** 最大重试次数（{@code app.retry.max-attempts}，默认 2）：1 次原始转发 + N 次重试 */
     private final int maxRetryAttempts;
     /** 重试退避基础等待毫秒（{@code app.retry.base-backoff-millis}，默认 500）：第 i 次重试等 base × 2^(i-1) */
@@ -145,6 +148,25 @@ public class OpenAiGatewayController {
                                            "${app.retry.max-attempts:2}") int maxRetryAttempts,
                                    @org.springframework.beans.factory.annotation.Value(
                                            "${app.retry.base-backoff-millis:500}") long retryBaseBackoffMillis) {
+        this(apiKeyService, scheduler, requestLogService, rateLimitService, responseCacheService,
+                backendPoolService, admissionState, modelService, null,
+                maxRetryAttempts, retryBaseBackoffMillis);
+    }
+
+    /** 完整构造（W199 注入 ModelVisibilityService） */
+    @org.springframework.beans.factory.annotation.Autowired
+    public OpenAiGatewayController(ApiKeyService apiKeyService, AdmissionScheduler scheduler,
+                                   RequestLogService requestLogService,
+                                   RateLimitService rateLimitService,
+                                   ResponseCacheService responseCacheService,
+                                   BackendPoolService backendPoolService,
+                                   AdmissionState admissionState,
+                                   com.weacsoft.aiApiCenter.app.service.ModelService modelService,
+                                   com.weacsoft.aiApiCenter.app.service.ModelVisibilityService modelVisibilityService,
+                                   @org.springframework.beans.factory.annotation.Value(
+                                           "${app.retry.max-attempts:2}") int maxRetryAttempts,
+                                   @org.springframework.beans.factory.annotation.Value(
+                                           "${app.retry.base-backoff-millis:500}") long retryBaseBackoffMillis) {
         this.apiKeyService = apiKeyService;
         this.scheduler = scheduler;
         this.requestLogService = requestLogService;
@@ -153,6 +175,7 @@ public class OpenAiGatewayController {
         this.backendPoolService = backendPoolService;
         this.admissionState = admissionState;
         this.modelService = modelService;
+        this.modelVisibilityService = modelVisibilityService;
         this.maxRetryAttempts = Math.max(0, maxRetryAttempts);
         this.retryBaseBackoffMillis = retryBaseBackoffMillis > 0
                 ? retryBaseBackoffMillis : DEFAULT_RETRY_BACKOFF_MILLIS;
@@ -173,6 +196,12 @@ public class OpenAiGatewayController {
         ApiKey apiKey = apiKeyService.resolveUsable(plaintextKey);
         if (apiKey == null) {
             return ResponseBuilder.error(401, "API Key 无效或已停用");
+        }
+
+        // ---------- 1.5 /v1/models（W199）：按 Key 等级与上下文上限聚合返回，绝不透传后端清单 ----------
+        String rawPath = request.path();
+        if ("GET".equals(methodOf(request)) && rawPath != null && rawPath.trim().endsWith("/models")) {
+            return modelsResponse(apiKey);
         }
 
         // ---------- 2. 会话标识（两条准入路径） ----------
@@ -225,7 +254,7 @@ public class OpenAiGatewayController {
         // ——此时必须明确 403 拒绝（而非当未登记模型静默放行），用 findByName 区分两种 null。
         com.weacsoft.aiApiCenter.app.model.AiModel billingModel = null;
         if (requestModel != null) {
-            billingModel = modelService.selectTier(requestModel, apiKey.getLevel());
+            billingModel = modelService.selectTier(requestModel, apiKey.getLevel(), apiKey.getMaxContextLength());
             if (billingModel == null
                     && com.weacsoft.aiApiCenter.app.model.AiModel.findByModelName(requestModel) != null) {
                 // 注册表有该模型，但没有任何 min_level <= key.getLevel() 的启用档位 → 等级不足
@@ -240,6 +269,21 @@ public class OpenAiGatewayController {
                         .body("{\"error\":{\"message\":\"" + tierReason
                                 + "\",\"type\":\"level_insufficient\",\"code\":\"level_insufficient\"}}");
             }
+        }
+        // W199 上下文上限：请求估算 prompt token 超过命中档位上下文时 400 context_length_exceeded
+        if (billingModel != null && billingModel.getContextLength() != null
+                && estTokens > billingModel.getContextLength()) {
+            String reason = "请求上下文约 " + estTokens + " tokens，超过当前可用档位上限 "
+                    + billingModel.getContextLength() + " tokens（Key 等级=" + apiKey.getLevel()
+                    + "，Key 上下文上限=" + apiKey.getMaxContextLength() + "）";
+            requestLogService.record(apiKey.getId(), apiKey.getOwnerId(), apiKey.getKeyHash(),
+                    sessionId, "REJECTED", 400, null, null, null, null, null, null, requestModel, null, clientIp);
+            return ResponseBuilder.raw()
+                    .status(400)
+                    .contentType("application/json;charset=utf-8")
+                    .header("X-Queue-Reason", "context_length_exceeded")
+                    .body("{\"error\":{\"message\":\"" + reason
+                            + "\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}}");
         }
         final com.weacsoft.aiApiCenter.app.model.AiModel finalBillingModel = billingModel;
 
@@ -285,8 +329,10 @@ public class OpenAiGatewayController {
         // 带上 Key 等级：分级调度据此过滤后端；带上估算规模：排队时长估算据此计算；
         // 带上请求模型：按模型路由只在能承载该模型的后端里选（Bug8）
         AdmissionScheduler.Decision decision = anonymous
-                ? scheduler.decideAnonymous(requestId, apiKey.getKeyHash(), apiKey.getLevel(), estTokens, requestModel)
-                : scheduler.decide(requestId, sessionId, apiKey.getKeyHash(), apiKey.getLevel(), estTokens, requestModel);
+                ? scheduler.decideAnonymous(requestId, apiKey.getKeyHash(), apiKey.getLevel(),
+                        estTokens, requestModel, apiKey.getMaxContextLength())
+                : scheduler.decide(requestId, sessionId, apiKey.getKeyHash(), apiKey.getLevel(),
+                        estTokens, requestModel, apiKey.getMaxContextLength());
         if (!decision.admitted()) {
             // 准入拒绝埋点（需求 6）：Key 停用/权重 0 → 403 终态；模型无后端 → 404 终态；
             // 其余 → 排队拒绝 503。模型不可用是终态（重试也不会变出后端），不引导客户端重试。
@@ -1315,5 +1361,25 @@ public class OpenAiGatewayController {
             return "slot_race";
         }
         return "queued";
+    }
+
+    /** W199：GET /v1/models 按 Key 等级与上下文上限返回聚合后的可见模型清单 */
+    private Response modelsResponse(ApiKey apiKey) {
+        if (modelVisibilityService == null) {
+            return ResponseBuilder.error(503, "模型目录不可用");
+        }
+        try {
+            java.util.List<java.util.Map<String, Object>> data = modelVisibilityService.visibleModelsFor(apiKey);
+            java.util.Map<String, Object> body = new java.util.LinkedHashMap<>();
+            body.put("object", "list");
+            body.put("data", data);
+            return ResponseBuilder.raw()
+                    .status(200)
+                    .contentType("application/json;charset=utf-8")
+                    .body(MAPPER.writeValueAsString(body));
+        } catch (Exception e) {
+            log.error("[models] 构建可见模型清单失败", e);
+            return ResponseBuilder.error(500, "模型目录读取失败");
+        }
     }
 }

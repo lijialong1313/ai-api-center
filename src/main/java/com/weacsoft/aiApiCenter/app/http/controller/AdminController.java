@@ -173,6 +173,10 @@ public class AdminController {
         if (request.input("tpmLimit") != null && tpmLimit == null) {
             return ResponseBuilder.error(400, "tpmLimit 必须是整数");
         }
+        Integer maxContextLength = parseIntOrNull(request.input("maxContextLength"));
+        if (request.input("maxContextLength") != null && maxContextLength == null) {
+            return ResponseBuilder.error(400, "maxContextLength 必须是整数");
+        }
         ApiKeyService.CreatedKey created = apiKeyService.create(label,
                 weight == null ? 1 : weight,
                 level == null ? 0 : level,
@@ -180,7 +184,8 @@ public class AdminController {
                 null,
                 quotaTokens == null ? 0 : quotaTokens,
                 rpmLimit == null ? 0 : rpmLimit,
-                tpmLimit == null ? 0 : tpmLimit);
+                tpmLimit == null ? 0 : tpmLimit,
+                maxContextLength);
         // 明文经会话一次性传递，绝不进 URL（浏览器历史/访问日志/Referer 都会留下明文）
         request.putSession(SESSION_FLASH_NEW_KEY, created.plaintext());
         return ResponseBuilder.redirect("/admin/api-keys");
@@ -224,8 +229,12 @@ public class AdminController {
         if (request.input("tpmLimit") != null && tpmLimit == null) {
             return ResponseBuilder.error(400, "tpmLimit 必须是整数");
         }
+        Integer maxContextLength = parseIntOrNull(request.input("maxContextLength"));
+        if (request.input("maxContextLength") != null && maxContextLength == null) {
+            return ResponseBuilder.error(400, "maxContextLength 必须是整数");
+        }
         apiKeyService.update(id, label, weight, enabled, level, concurrency,
-                quotaTokens, rpmLimit, tpmLimit);
+                quotaTokens, rpmLimit, tpmLimit, maxContextLength);
         return ResponseBuilder.redirect("/admin/api-keys");
     }
 
