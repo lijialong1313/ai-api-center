@@ -567,6 +567,131 @@ class ProviderCardRegressionTest {
 
     // ==================== 工具方法 ====================
 
+    // ==================== W180b：结构化模型添加 + 测试连接错误码 ====================
+
+    @Test
+    @DisplayName("W180b ③ /admin/backends/update-models：JSON 结构化 body 逐条校验并并入清单")
+    void updateModelsRouteAcceptsStructuredJson() throws Exception {
+        String existing = "pc-json-old-" + System.nanoTime();
+        String added = "pc-json-new-" + System.nanoTime();
+        createdModelNames.add(existing);
+        createdModelNames.add(added);
+        Long id = createBackendWithModels("pc-json-1", ModelNameList.toJson(List.of(existing)), null);
+
+        String jsonBody = "{\"id\":" + id + ",\"models\":[{\"id\":\"" + added
+                + "\",\"contextWindow\":1048576,\"maxTokens\":8192,\"input\":[\"text\",\"image\"]}]}";
+        String resp = body(mockMvc.perform(post("/admin/backends/update-models")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(jsonBody))
+                .andExpect(status().isOk())
+                .andReturn());
+
+        assertThat(resp).contains("\"success\":true");
+        assertThat(resp).contains("模型已添加");
+        List<String> merged = ModelNameList.parse(backendPoolService.get(id).getModelsJson());
+        assertThat(merged).containsExactly(existing, added);
+    }
+
+    @Test
+    @DisplayName("W180b ③ update-models 结构化校验：非法 input / 非正整数 → 400 且不入库")
+    void updateModelsRouteRejectsInvalidStructured() throws Exception {
+        String name = "pc-json-bad-" + System.nanoTime();
+        Long id = createBackendWithModels("pc-json-bad-1", ModelNameList.toJson(List.of()), null);
+
+        // input 含非法值 audio
+        String resp1 = body(mockMvc.perform(post("/admin/backends/update-models")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"id\":" + id + ",\"models\":[{\"id\":\"" + name
+                                + "\",\"input\":[\"audio\"]}]}"))
+                .andExpect(status().isBadRequest())
+                .andReturn());
+        assertThat(resp1).contains("input");
+
+        // contextWindow 非正
+        String resp2 = body(mockMvc.perform(post("/admin/backends/update-models")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"id\":" + id + ",\"models\":[{\"id\":\"" + name
+                                + "\",\"contextWindow\":0,\"input\":[\"text\"]}]}"))
+                .andExpect(status().isBadRequest())
+                .andReturn());
+        assertThat(resp2).contains("contextWindow");
+
+        // 校验失败不应入库
+        assertThat(ModelNameList.parse(backendPoolService.get(id).getModelsJson())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("W180b ③ test-model：上游 401 → errorCode=AUTH；错误消息脱敏不回显上游敏感细节")
+    void testModelRouteClassifiesAuthError() throws Exception {
+        upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        upstream.createContext("/v1/chat/completions", exchange -> {
+            byte[] body = "{\"error\":{\"message\":\"invalid api key\"}}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(401, body.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(body);
+            }
+        });
+        upstream.start();
+        Long id = createBackend("pc-auth-1");
+
+        String resp = body(mockMvc.perform(post("/admin/backends/test-model")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("id", String.valueOf(id))
+                        .param("model", "pc-auth-model"))
+                .andExpect(status().isOk())
+                .andReturn());
+
+        assertThat(resp).contains("\"success\":false");
+        assertThat(resp).contains("\"errorCode\":\"AUTH\"");
+        // 脱敏：不回显上游原始错误体里的敏感串（如 "invalid api key" 不应原样透传）
+        assertThat(resp).doesNotContain("invalid api key");
+    }
+
+    @Test
+    @DisplayName("W180b ③ test-model：上游 404 → errorCode=UNKNOWN_MODEL；5xx → SERVER")
+    void testModelRouteClassifiesModelAndServerError() throws Exception {
+        // 404 → UNKNOWN_MODEL
+        upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        upstream.createContext("/v1/chat/completions", exchange -> {
+            byte[] body = "{\"error\":{\"message\":\"model not found\"}}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(404, body.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(body);
+            }
+        });
+        upstream.start();
+        Long id404 = createBackend("pc-404-1");
+        String resp404 = body(mockMvc.perform(post("/admin/backends/test-model")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("id", String.valueOf(id404))
+                        .param("model", "pc-404-model"))
+                .andExpect(status().isOk())
+                .andReturn());
+        assertThat(resp404).contains("\"errorCode\":\"UNKNOWN_MODEL\"");
+
+        // 500 → SERVER
+        upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        upstream.createContext("/v1/chat/completions", exchange -> {
+            byte[] body = "{\"error\":{\"message\":\"boom\"}}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(500, body.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(body);
+            }
+        });
+        upstream.start();
+        Long id500 = createBackend("pc-500-1");
+        String resp500 = body(mockMvc.perform(post("/admin/backends/test-model")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("id", String.valueOf(id500))
+                        .param("model", "pc-500-model"))
+                .andExpect(status().isOk())
+                .andReturn());
+        assertThat(resp500).contains("\"errorCode\":\"SERVER\"");
+    }
+
     /** 启动进程内模拟 vLLM 上游。requiredKey 非 null 时校验 Authorization 头，不匹配回 401。 */
     private void startUpstream(String modelsJson, String requiredKey) throws Exception {
         upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);

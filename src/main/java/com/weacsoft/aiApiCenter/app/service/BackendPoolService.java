@@ -319,21 +319,54 @@ public class BackendPoolService {
             if (status >= 200 && status < 300) {
                 return new ModelTestResult(true, "模型可用（HTTP " + status + "，" + ms + " ms）", status);
             }
-            return new ModelTestResult(false, "上游返回 " + status, status);
+            return new ModelTestResult(false, "上游返回 " + status, status, classifyStatus(status, null));
         } catch (org.springframework.web.client.HttpStatusCodeException e) {
             int code = e.getStatusCode() != null ? e.getStatusCode().value() : 0;
             String detail = e.getResponseBodyAsByteArray().length > 0
                     ? new String(e.getResponseBodyAsByteArray(), java.nio.charset.StandardCharsets.UTF_8)
                     : e.getResponseBodyAsString();
-            if (detail != null && detail.length() > 200) {
-                detail = detail.substring(0, 200) + "…";
-            }
-            return new ModelTestResult(false, "上游返回 " + code
-                    + (detail == null || detail.isBlank() ? "" : "：" + detail), code);
+            // W180b 脱敏：错误体只用于归类错误码，不回显上游原文（可能含敏感串），
+            // 避免把上游 key/内部细节透传到后台提示。
+            String errorCode = classifyStatus(code, detail);
+            String safe = errorCode != null ? errorCode : "HTTP " + code;
+            return new ModelTestResult(false, "上游返回 " + code + "（" + safe + "）", code, errorCode);
+        } catch (org.springframework.web.client.ResourceAccessException e) {
+            // 连接/读取超时（connect refused 也归这里）：错误码 TIMEOUT，连接细节脱敏
+            return new ModelTestResult(false, "连接超时或上游不可达", 0, "TIMEOUT");
         } catch (org.springframework.web.client.RestClientException e) {
             return new ModelTestResult(false, "请求异常：" + e.getClass().getSimpleName()
-                    + ": " + e.getMessage(), 0);
+                    + ": " + e.getMessage(), 0, "HTTP_ERROR");
         }
+    }
+
+    /**
+     * 把上游 HTTP 状态码 + 错误体归类为错误码（W180b，照参考站 cleanField 口径）：
+     * 401/403→AUTH、404/400 含模型不存在→UNKNOWN_MODEL、429→RATE_LIMIT、
+     * 400 其余→INVALID_REQUEST、5xx→SERVER、其余→HTTP_ERROR。
+     */
+    private static String classifyStatus(int status, String detail) {
+        if (status == 401 || status == 403) {
+            return "AUTH";
+        }
+        if (status == 429) {
+            return "RATE_LIMIT";
+        }
+        if (status >= 500) {
+            return "SERVER";
+        }
+        if (status == 404) {
+            return "UNKNOWN_MODEL";
+        }
+        if (status == 400) {
+            if (detail != null && (detail.contains("model_not_found")
+                    || detail.contains("does not exist")
+                    || detail.contains("does not support")
+                    || detail.contains("unknown model"))) {
+                return "UNKNOWN_MODEL";
+            }
+            return "INVALID_REQUEST";
+        }
+        return "HTTP_ERROR";
     }
 
     /** 测试模型的请求工厂：10 秒超时（chat 补全比健康探测稍慢） */
@@ -909,10 +942,15 @@ public class BackendPoolService {
     /**
      * 模型测试结果（「测试模型」按钮用）。
      *
-     * @param ok     是否可用
-     * @param detail 结果说明（含耗时或错误原因）
-     * @param status 上游 HTTP 状态码（拿不到响应为 0）
+     * @param ok        是否可用
+     * @param detail    结果说明（含耗时或错误原因）
+     * @param status    上游 HTTP 状态码（拿不到响应为 0）
+     * @param errorCode 归类错误码（W180b：AUTH/UNKNOWN_MODEL/TIMEOUT/RATE_LIMIT/
+     *                  INVALID_REQUEST/SERVER/HTTP_ERROR；成功或无法归类为 null）
      */
-    public record ModelTestResult(boolean ok, String detail, int status) {
+    public record ModelTestResult(boolean ok, String detail, int status, String errorCode) {
+        public ModelTestResult(boolean ok, String detail, int status) {
+            this(ok, detail, status, null);
+        }
     }
 }

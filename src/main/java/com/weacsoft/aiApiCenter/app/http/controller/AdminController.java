@@ -10,6 +10,7 @@ import com.weacsoft.aiApiCenter.app.service.AdminUserService;
 import com.weacsoft.aiApiCenter.app.service.AccessRequestService;
 import com.weacsoft.aiApiCenter.app.service.UserAdminService;
 import com.weacsoft.aiApiCenter.app.service.ModelService;
+import com.weacsoft.aiApiCenter.app.service.ModelValidation;
 import com.weacsoft.aiApiCenter.app.service.StatsService;
 import com.weacsoft.aiApiCenter.app.service.SettingService;
 import com.weacsoft.aiApiCenter.app.service.HealthCheckScheduler;
@@ -19,6 +20,8 @@ import com.weacsoft.aiApiCenter.app.service.SchedulerConfigCache;
 import com.weacsoft.jaravel.vendor.http.controller.request.Request;
 import com.weacsoft.jaravel.vendor.http.controller.response.Response;
 import com.weacsoft.jaravel.vendor.http.controller.response.ResponseBuilder;
+
+import java.util.Map;
 import org.springframework.stereotype.Controller;
 
 import java.util.List;
@@ -503,12 +506,65 @@ public class AdminController {
     /**
      * 「更新列表」：把弹窗勾选的模型并入该服务商的模型清单（保留既有、追加去重）。
      * <p>
-     * 提交格式：{@code id}（后端主键）+ {@code models}（逗号 / 空格 / 换行分隔的模型名串）。
+     * 提交格式（W180b 两态）：
+     * <ul>
+     *   <li>结构化（新增 JSON body）：{@code {"id": <主键>, "models": [{id, contextWindow, maxTokens, input}]}}
+     *       —— 逐条经 {@link ModelValidation#validate} 校验（id 必填/去重、整数&gt;0、input 只留 text/image），
+     *       校验通过的条目按结构化落库；</li>
+     *   <li>旧逗号串：{@code id} + {@code models}（逗号 / 空格 / 换行分隔的模型名串）—— 仅并入清单，不带字段。</li>
+     * </ul>
      */
     public Response updateBackendModels(Request request) {
         Long id = parseLong(request.input("id"));
         if (id == null) {
             return ResponseBuilder.error(400, "缺少 id");
+        }
+        // 结构化 JSON body 优先（W180b）：Content-Type application/json 时把整个 body 解析为
+        // {id, models:[{id, contextWindow, maxTokens, input}]}；解析不出数组则退回旧逗号串。
+        String ct = request.contentType();
+        String rawBody = null;
+        if (ct != null && ct.toLowerCase().contains("application/json")) {
+            byte[] bytes = request.rawBody();
+            if (bytes != null && bytes.length > 0) {
+                rawBody = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+            }
+        }
+        java.util.List<Map<String, Object>> structured = null;
+        if (rawBody != null) {
+            try {
+                com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+                com.fasterxml.jackson.databind.JsonNode root = mapper.readTree(rawBody);
+                structured = parseModelsArrayNode(root);
+                // body 内 id 优先于表单 id（JSON 提交时表单可能只有 id 一个字段）
+                if (root.hasNonNull("id")) {
+                    Long bodyId = root.get("id").asLong();
+                    if (bodyId > 0) {
+                        id = bodyId;
+                    }
+                }
+            } catch (Exception ignored) {
+                structured = null;
+            }
+        }
+        if (structured != null && !structured.isEmpty()) {
+            java.util.List<String> errors = ModelValidation.validate(structured);
+            if (!errors.isEmpty()) {
+                return ResponseBuilder.error(400, String.join("；", errors));
+            }
+            java.util.List<Map<String, Object>> normalized = ModelValidation.normalize(structured);
+            java.util.List<String> additions = new java.util.ArrayList<>();
+            for (Map<String, Object> m : normalized) {
+                additions.add(String.valueOf(m.get("id")));
+            }
+            BackendPool updated = backendPoolService.updateBackendModels(id, additions);
+            if (updated == null) {
+                return ResponseBuilder.error(404, "后端不存在");
+            }
+            java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
+            out.put("success", true);
+            out.put("models", com.weacsoft.aiApiCenter.app.service.ModelNameList.parse(updated.getModelsJson()));
+            out.put("message", "模型已添加");
+            return ResponseBuilder.json(out);
         }
         java.util.List<String> additions = com.weacsoft.aiApiCenter.app.service.ModelNameList
                 .parseDelimited(request.input("models"));
@@ -523,6 +579,52 @@ public class AdminController {
         out.put("models", com.weacsoft.aiApiCenter.app.service.ModelNameList.parse(updated.getModelsJson()));
         out.put("message", "模型清单已更新");
         return ResponseBuilder.json(out);
+    }
+
+    /**
+     * 把「模型添加」JSON body 里的 {@code models} 数组解析成逐条 Map（id/contextWindow/maxTokens/input）。
+     * <p>
+     * 数组缺失或为空返回空列表；元素不是对象则跳过。字段缺失留 null，交由
+     * {@link ModelValidation#validate} 统一报错。
+     */
+    private static java.util.List<Map<String, Object>> parseModelsArrayNode(com.fasterxml.jackson.databind.JsonNode root) {
+        java.util.List<Map<String, Object>> out = new java.util.ArrayList<>();
+        if (root == null || !root.hasNonNull("models")) {
+            return out;
+        }
+        com.fasterxml.jackson.databind.JsonNode arr = root.get("models");
+        if (!arr.isArray()) {
+            return out;
+        }
+        for (com.fasterxml.jackson.databind.JsonNode item : arr) {
+            if (!item.isObject()) {
+                continue;
+            }
+            Map<String, Object> m = new java.util.LinkedHashMap<>();
+            if (item.hasNonNull("id")) {
+                m.put("id", item.get("id").asText());
+            }
+            if (item.hasNonNull("contextWindow")) {
+                m.put("contextWindow", item.get("contextWindow").asInt());
+            }
+            if (item.hasNonNull("maxTokens")) {
+                m.put("maxTokens", item.get("maxTokens").asInt());
+            }
+            if (item.hasNonNull("input")) {
+                com.fasterxml.jackson.databind.JsonNode in = item.get("input");
+                if (in.isArray()) {
+                    java.util.List<String> inputs = new java.util.ArrayList<>();
+                    for (com.fasterxml.jackson.databind.JsonNode one : in) {
+                        inputs.add(one.asText());
+                    }
+                    m.put("input", inputs);
+                } else {
+                    m.put("input", in.asText());
+                }
+            }
+            out.add(m);
+        }
+        return out;
     }
 
     /**
@@ -572,6 +674,7 @@ public class AdminController {
         out.put("success", r.ok());
         out.put("message", r.detail());
         out.put("status", r.status());
+        out.put("errorCode", r.errorCode());
         return ResponseBuilder.json(out);
     }
 

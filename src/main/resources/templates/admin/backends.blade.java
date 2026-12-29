@@ -54,8 +54,8 @@
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>
                 </button>
             </form>
-            <button type="button" class="md-btn md-btn--sm" title="编辑服务商（含容量/权重与模型清单）" aria-label="编辑服务商"
-                    onclick="mdToggleDialog('editBackendDialog-{{ $backend->getId() }}')">✎ 编辑后端/模型
+            <button type="button" class="md-btn md-btn--sm" title="编辑后端（服务商信息 / 连接 / Key）" aria-label="编辑后端"
+                    onclick="mdToggleDialog('editBackendDialog-{{ $backend->getId() }}')">✎ 编辑后端
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
             </button>
         </div>
@@ -124,18 +124,13 @@
         <div class="provider-section-title" style="margin-top:16px">
             模型 <span class="md-chip md-chip--neutral">{{ count($models) }}</span>
             <span style="flex:1"></span>
-            {{-- 「获取模型列表」弹窗探测上游清单并追加；discover-models 保留为等价入口（测试/脚本用） --}}
+            {{-- 「获取模型列表」弹窗探测上游清单并逐条「添加」；discover-models 保留为等价入口（测试/脚本用） --}}
             <button type="button" class="md-btn md-btn--sm" data-discover-url="/admin/backends/discover-models/{{ $backend->getId() }}" onclick="mdOpenFetchModels({{ $backend->getId() }}, this)">⟳ 获取模型列表</button>
-            <button type="button" class="md-btn md-btn--sm" title="手工编辑模型清单与容量/权重" onclick="mdToggleDialog('editBackendDialog-{{ $backend->getId() }}')">✎ 手工编辑模型</button>
+            <button type="button" class="md-btn md-btn--sm" title="逐条结构化添加模型" onclick="mdToggleDialog('addModelDialog-{{ $backend->getId() }}')">＋ 添加模型</button>
             <span class="md-existing-models" data-existing="{{ $backend->getModelsJson() }}" hidden></span>
         </div>
-        <div class="md-inline-add">
-            <input class="md-input" type="text" id="addModelInput-{{ $backend->getId() }}" placeholder="模型 ID（多个用逗号分隔）"
-                   onkeydown="if(event.key==='Enter'){event.preventDefault();mdAddModel({{ $backend->getId() }}, this)}">
-            <button type="button" class="md-btn md-btn--tonal md-btn--sm" onclick="mdAddModel({{ $backend->getId() }}, this.previousElementSibling)">＋ 添加</button>
-        </div>
         @if(empty($models))
-        <div class="md-hint" style="padding:10px 0">该服务商还没有模型：点「获取模型列表」自动探测，或点「添加」手工填写。</div>
+        <div class="md-hint" style="padding:10px 0">该服务商还没有模型：点「获取模型列表」自动探测后逐条「添加」，或点「＋ 添加模型」手工填写。</div>
         @else
         <div class="provider-models">
             @foreach($models as $modelName)
@@ -400,11 +395,6 @@
                             <option value="Ollama" @if($backend->resolvedProtocol() == 'Ollama')selected@endif>Ollama</option>
                         </select>
                     </div>
-                    <div class="md-field md-field--full">
-                        <label>手工编辑模型清单</label>
-                        <input class="md-input" type="text" name="models" value="{{ $backend->getModelsJson() }}" placeholder='["qwen3.8-27b"]'>
-                        <div class="md-hint">该后端承载的模型名：JSON 数组（如 ["qwen3.8-27b"]）或逗号分隔名串；留空=不改，填 [] 清空清单。「获取模型列表」仅追加候选，不覆盖此处手填内容</div>
-                    </div>
                 </div>
             </div>
             <div class="md-dialog-actions">
@@ -412,6 +402,37 @@
                 <button type="submit" class="md-btn">保存</button>
             </div>
         </form>
+    </div>
+</div>
+@endforeach
+
+{{-- 「添加模型」对话框：逐条结构化录入（照参考站 cleanModel 口径：id 必填、上下文/输出整数>0、input 只留 text/image） --}}
+@foreach($backends as $backend)
+<div class="md-dialog-overlay" id="addModelDialog-{{ $backend->getId() }}">
+    <div class="md-dialog" role="dialog" aria-modal="true">
+        <div class="md-dialog-title">添加模型</div>
+        <div class="md-dialog-body" style="margin-bottom:8px">
+            <div class="md-field">
+                <label>模型 ID（必填）</label>
+                <input class="md-input" type="text" id="addModelId-{{ $backend->getId() }}" placeholder="如 qwen3.8-27b">
+            </div>
+            <div class="md-field" style="margin-top:8px">
+                <label>上下文长度（可选）</label>
+                <input class="md-input" type="number" id="addModelCtx-{{ $backend->getId() }}" min="1" placeholder="如 1048576">
+            </div>
+            <div class="md-field" style="margin-top:8px">
+                <label>输入类型</label>
+                <div style="display:flex;gap:12px">
+                    <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" id="addModelText-{{ $backend->getId() }}" value="text" checked> text</label>
+                    <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" id="addModelImage-{{ $backend->getId() }}" value="image"> image</label>
+                </div>
+            </div>
+            <div class="md-hint" style="margin-top:6px">id 必填且不可重复；上下文/输出整数 &gt; 0；input 只允许 text / image</div>
+        </div>
+        <div class="md-dialog-actions">
+            <button type="button" class="md-btn md-btn--text" onclick="mdToggleDialog('addModelDialog-{{ $backend->getId() }}')">取消</button>
+            <button type="button" class="md-btn" onclick="mdSubmitAddModel({{ $backend->getId() }})">添加</button>
+        </div>
     </div>
 </div>
 @endforeach
@@ -575,17 +596,20 @@
             .catch(function (err) { btn.disabled = false; mdToast('更新失败：' + (err && err.message ? err.message : err)); });
     };
 
-    // 卡片「添加」：内联输入框（模型 ID，可逗号分隔）+ MD3 添加按钮
-    window.mdAddModel = function (backendId, input) {
-        var el = input || document.getElementById('addModelInput-' + backendId);
-        var name = el ? String(el.value || '').trim() : '';
-        if (!name) { mdToast('请输入模型 ID（多个用逗号分隔）'); if (el) el.focus(); return; }
+    // 「添加模型」对话框提交：id 必填、input 只留 text/image（照参考站 cleanModel 口径）
+    window.mdSubmitAddModel = function (backendId) {
+        var id = String((document.getElementById('addModelId-' + backendId) || {}).value || '').trim();
+        if (!id) { mdToast('模型 id 必填'); return; }
+        var ctx = parseInt((document.getElementById('addModelCtx-' + backendId) || {}).value || '', 10);
+        var inputs = [];
+        if ((document.getElementById('addModelText-' + backendId) || {}).checked) inputs.push('text');
+        if ((document.getElementById('addModelImage-' + backendId) || {}).checked) inputs.push('image');
         fetch('/admin/backends/update-models', {
             method: 'POST',
-            headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: 'id=' + encodeURIComponent(backendId) + '&models=' + encodeURIComponent(name)
+            headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: id, models: [{ id: id, contextWindow: isNaN(ctx) ? null : ctx, input: inputs }] })
         }).then(function (r) { return r.json(); }).then(function (j) {
-            if (j && j.success) { el.value = ''; mdToast(j.message || '模型清单已更新'); location.reload(); }
+            if (j && j.success) { mdToast(j.message || '模型已添加'); location.reload(); }
             else { mdToast('添加失败：' + ((j && j.message) || '未知错误')); }
         }).catch(function (err) { mdToast('添加失败：' + err); });
     };
@@ -636,7 +660,7 @@
             c.checked = types.indexOf(c.value) >= 0;
         });
     });
-    // 卡片「测试」：对主模型发最小补全验证连通
+    // 卡片「测试」：对主模型发最小补全验证连通；错误时展示归类错误码（W180b）
     window.mdTestBackend = function (backendId) {
         mdToast('测试中…');
         fetch('/admin/backends/test-model', {
@@ -644,7 +668,7 @@
             headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
             body: 'id=' + encodeURIComponent(backendId) + '&model='
         }).then(function (r) { return r.json(); }).then(function (j) {
-            mdToast(j && j.message ? j.message : '测试失败');
+            mdToast(mdTestMessage(j));
         }).catch(function (err) { mdToast('测试失败：' + err); });
     };
 
@@ -676,13 +700,20 @@
             headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
             body: 'id=' + encodeURIComponent(backendId) + '&model=' + encodeURIComponent(modelName)
         }).then(function (r) { return r.json(); }).then(function (j) {
-            mdToast(j && j.message ? j.message : '测试失败');
+            mdToast(mdTestMessage(j));
             if (btn) { btn.disabled = false; btn.textContent = '⚡ 测试模型'; }
         }).catch(function (err) {
             mdToast('测试失败：' + err);
             if (btn) { btn.disabled = false; btn.textContent = '⚡ 测试模型'; }
         });
     };
+
+    // 测试连接结果文案：失败且带归类错误码时展示错误码（W180b）
+    function mdTestMessage(j) {
+        var msg = (j && j.message) ? j.message : '测试失败';
+        if (j && !j.success && j.errorCode) return msg + '（' + j.errorCode + '）';
+        return msg;
+    }
 
     // 模型行「移除」：从该服务商清单移除（已注册模型记录不受影响）
     window.mdRemoveModel = function (backendId, modelName) {
