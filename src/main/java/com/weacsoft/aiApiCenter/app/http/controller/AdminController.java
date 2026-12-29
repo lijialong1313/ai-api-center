@@ -280,6 +280,9 @@ public class AdminController {
         // 两张表传给模板：modelNames（后端名→清单）、modelConfig（模型名→AiModel，可空）。
         java.util.Map<String, java.util.List<String>> modelNames = new java.util.LinkedHashMap<>();
         java.util.Map<String, AiModel> modelConfig = new java.util.HashMap<>();
+        // W180：模型行「上下文」标签的人类可读格式化（照参考站「1M」+ 用户单位规矩：token 以 M/K 为单位）。
+        // Blade 里做整数除法/取模不可靠，统一在控制器算好传模板。
+        java.util.Map<String, String> modelCtxLabels = new java.util.HashMap<>();
         for (BackendPool b : backends) {
             java.util.List<String> names = com.weacsoft.aiApiCenter.app.service.ModelNameList
                     .parse(b.getModelsJson());
@@ -288,6 +291,10 @@ public class AdminController {
                 AiModel m = AiModel.findByModelNameIgnoreCase(n);
                 if (m != null) {
                     modelConfig.put(n, m);
+                    String ctxLabel = formatContextLength(m.getContextLength());
+                    if (ctxLabel != null) {
+                        modelCtxLabels.put(n, ctxLabel);
+                    }
                 }
             }
         }
@@ -299,9 +306,30 @@ public class AdminController {
                 "backendTotal", backends.size(),
                 "modelNames", modelNames,
                 "modelConfig", modelConfig,
+                "modelCtxLabels", modelCtxLabels,
                 "message", request.query("message"),
                 "active", "backends"
         ));
+    }
+
+    /**
+     * 上下文长度的人类可读格式化（W180 服务商卡片模型行「1M」标签，照参考站 DS Bot）。
+     * <p>
+     * 1048576 → {@code 1M}；131072 → {@code 128K}；不能整除 K/M 的原样返回数字串；
+     * null 返回 null（模板据此不渲染标签）。
+     */
+    static String formatContextLength(Integer contextLength) {
+        if (contextLength == null || contextLength <= 0) {
+            return null;
+        }
+        int cl = contextLength;
+        if (cl >= 1048576 && cl % 1048576 == 0) {
+            return (cl / 1048576) + "M";
+        }
+        if (cl >= 1024 && cl % 1024 == 0) {
+            return (cl / 1024) + "K";
+        }
+        return String.valueOf(cl);
     }
 
     /**

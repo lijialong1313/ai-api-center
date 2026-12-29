@@ -663,6 +663,54 @@ class ProviderCardRegressionTest {
         assertThat(html).doesNotContain("编辑后端/模型");
     }
 
+    // ==================== 8. W180 后端/模型编辑彻底分离 + 模型行标签 ====================
+
+    @Test
+    @DisplayName("⑧ W180：新建对话框无手工输入模型清单残留；模型行上下文格式化为 1M/128K，主模型带「默认」标签")
+    void backendModelSeparationAndModelRowLabels() throws Exception {
+        startUpstream("{}", null);
+        String modelName = "w180-label-" + System.nanoTime();
+        createdModelNames.add(modelName);
+        Long backendId = createBackendWithModels("w180-b-" + System.nanoTime(), "[]", null);
+        // 走真实「＋ 添加模型」入口：模型名并入清单 + 注册 AiModel（contextLength=1048576）
+        mockMvc.perform(post("/admin/backends/backend-model-entry")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("id", String.valueOf(backendId))
+                        .param("model", modelName)
+                        .param("contextLength", "1048576"))
+                .andExpect(status().isOk());
+        // 把该模型设为主模型，验证「默认」标签
+        BackendPool reloaded = BackendPool.findById(backendId);
+        reloaded.setDefaultModel(modelName);
+        reloaded.save();
+
+        String html = page("/admin/backends");
+        // ① 新建对话框：手工输入模型清单的残留全部移除（createBackend 本就不收 models 字段）
+        String createDiv = extractDiv(html, "createBackendDialog");
+        assertThat(createDiv).doesNotContain("createBackendModelInput");
+        assertThat(createDiv).doesNotContain("createBackendModelChips");
+        assertThat(createDiv).doesNotContain("createBackendModelsJson");
+        assertThat(html).doesNotContain("mdCreateBackendAddModel");
+        assertThat(html).doesNotContain("手工输入模型清单");
+
+        // ② 模型行：上下文 1048576 格式化为「1M」（参考站 DS Bot 同款），而非裸数字
+        String modelRow = extractModelRow(html, modelName);
+        assertThat(modelRow).contains(">1M<");
+        assertThat(modelRow).doesNotContain(">1048576<");
+        // ③ 主模型带「默认」标签
+        assertThat(modelRow).contains("默认");
+    }
+
+    /** 从渲染 HTML 里取出包含指定模型名的 provider-model-row 片段 */
+    private static String extractModelRow(String html, String modelName) {
+        int idx = html.indexOf("provider-model-name\">" + modelName + "<");
+        assertThat(idx).as("模型 %s 的模型行应存在于渲染结果", modelName).isNotNegative();
+        int start = html.lastIndexOf("<div", idx);
+        int end = html.indexOf("</div>", idx);
+        assertThat(end).as("模型行应有结束 </div>").isNotNegative();
+        return html.substring(start, end + 6);
+    }
+
     // ==================== 工具方法 ====================
 
     // ==================== W180b：结构化模型添加 + 测试连接错误码 ====================

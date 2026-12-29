@@ -136,21 +136,31 @@
         <div class="provider-models">
             @foreach($models as $modelName)
             @php($m = $modelConfig[$modelName] ?? null)
+            @php($ctxLabel = $modelCtxLabels[$modelName] ?? null)
             <div class="provider-model-row">
                 <span class="provider-model-name">{{ $modelName }}</span>
                 <span style="flex:1"></span>
                 @if($m != null)
-                    @if($m->getContextLength() != null)
-                    <span class="md-chip md-chip--neutral">{{ $m->getContextLength() }}</span>
+                    @if($ctxLabel != null)
+                    <span class="md-chip md-chip--neutral" title="上下文 {{ $m->getContextLength() }} token">{{ $ctxLabel }}</span>
                     @endif
                     @if($m->getMaxOutputTokens() != null)
                     <span class="md-chip md-chip--neutral">输出 {{ $m->getMaxOutputTokens() }}</span>
                     @endif
                     @if($m->getReasoningLevel() != null && strlen(trim($m->getReasoningLevel())) > 0 && $m->getReasoningLevel() != 'off')
-                    <span class="md-chip md-chip--warn">推理</span>
+                    <span class="md-chip md-chip--warn" title="推理档位 {{ $m->getReasoningLevel() }}">推理</span>
                     @endif
                     @if($m->getInputTypes() != null && strlen(trim($m->getInputTypes())) > 0)
-                    <span class="md-chip md-chip--neutral">{{ $m->getInputTypes() }}</span>
+                    <span class="md-chip md-chip--neutral" title="输入类型">{{ $m->getInputTypes() }}</span>
+                    @endif
+                    @if($m->getMinLevel() != null && $m->getMinLevel() > 0)
+                    <span class="md-chip md-chip--neutral" title="最低 Key 等级 {{ $m->getMinLevel() }}">Lv{{ $m->getMinLevel() }}</span>
+                    @endif
+                    @if($m->getTierConcurrency() != null && $m->getTierConcurrency() > 0)
+                    <span class="md-chip md-chip--primary" title="该上下文档位并发上限 {{ $m->getTierConcurrency() }}">并发 {{ $m->getTierConcurrency() }}</span>
+                    @endif
+                    @if($backend->getDefaultModel() != null && $backend->getDefaultModel() == $modelName)
+                    <span class="md-chip md-chip--primary" title="该后端的主模型">默认</span>
                     @endif
                     <button type="button" class="md-icon-btn md-icon-btn--sm" title="编辑模型（结构化字段）" aria-label="编辑模型"
                             onclick="mdOpenEditModel({{ $backend->getId() }}, {{ $m->getId() }}, {{ json_encode($modelName) }}, this)"
@@ -245,14 +255,7 @@
                     </div>
                     <div class="md-field md-field--full">
                         <label>模型区</label>
-                        <div class="md-inline-add">
-                            <input class="md-input" type="text" id="createBackendModelInput" placeholder="模型 ID"
-                                   onkeydown="if(event.key==='Enter'){event.preventDefault();mdCreateBackendAddModel(this)}">
-                            <button type="button" class="md-btn md-btn--tonal md-btn--sm" onclick="mdCreateBackendAddModel(this.previousElementSibling)">＋ 添加</button>
-                        </div>
-                        <div class="md-check-row" id="createBackendModelChips" style="margin-top:4px"></div>
-                        <input type="hidden" name="models" id="createBackendModelsJson" value="">
-                        <div class="md-hint">填模型 ID 加入清单；创建后在服务商卡片模型区点「＋ 添加模型」逐条补字段</div>
+                        <div class="md-hint" style="padding:8px 0">创建后在服务商卡片的「模型」区点「＋ 添加模型」逐条添加，或点「⟳ 获取模型列表」自动探测上游清单。模型清单不在这里填写。</div>
                     </div>
                 </div>
             </div>
@@ -717,44 +720,8 @@
         return false;
     };
 
-    // 新建对话框「模型区」：内联输入框 + MD3 添加按钮，逗号分隔追加到 chips / 隐藏 JSON
-    window.mdCreateBackendAddModel = function (input) {
-        var raw = String(input.value || '').trim();
-        if (!raw) { mdToast('请输入模型 ID'); input.focus(); return; }
-        // W178：创建对话框只收单个模型 ID；多模型逐条添加走卡片「＋ 添加模型」弹窗
-        var parts = [raw];
-        var hidden = document.getElementById('createBackendModelsJson');
-        var box = document.getElementById('createBackendModelChips');
-        var list = [];
-        try { list = JSON.parse(hidden.value || '[]'); } catch (e) { list = []; }
-        var norm = function (v) { return String(v || '').toLowerCase(); };
-        var seen = {};
-        list.forEach(function (m) { seen[norm(m)] = true; });
-        var added = 0;
-        parts.forEach(function (m) { if (!seen[norm(m)]) { seen[norm(m)] = true; list.push(m); added++; } });
-        hidden.value = JSON.stringify(list);
-        box.innerHTML = '';
-        list.forEach(function (m, idx) {
-            var chip = document.createElement('span');
-            chip.className = 'md-chip md-chip--neutral';
-            chip.textContent = m;
-            var rm = document.createElement('button');
-            rm.type = 'button';
-            rm.className = 'md-icon-btn md-icon-btn--sm md-icon-btn--danger';
-            rm.title = '移除';
-            rm.setAttribute('aria-label', '移除 ' + m);
-            rm.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>';
-            rm.onclick = function () {
-                list.splice(idx, 1);
-                hidden.value = JSON.stringify(list);
-                chip.remove();
-            };
-            chip.appendChild(rm);
-            box.appendChild(chip);
-        });
-        input.value = '';
-        if (!added) mdToast('模型 ID 已在列表中');
-    };
+    // W180：新建对话框的「模型区」内联输入已移除（createBackend 本就不收 models 字段，纯死代码）。
+    // 模型逐条添加统一走服务商卡片模型区的「＋ 添加模型」弹窗（mdSubmitModelEntry）。
 
     // 卡片「测试」：对主模型发最小补全验证连通
     // 测试连接结果消息：优先展示服务端归类错误码（W180b），便于区分 AUTH/UNKNOWN_MODEL/TIMEOUT 等
