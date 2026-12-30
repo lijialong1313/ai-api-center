@@ -1,12 +1,18 @@
 package com.weacsoft.aiApiCenter.app.service;
 
 import com.weacsoft.aiApiCenter.app.model.AiModel;
+import com.weacsoft.aiApiCenter.app.model.BackendPool;
 import com.weacsoft.jaravel.vendor.database.TimestampFill;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
 /**
  * 模型注册服务（模型管理 / 定价 / 计费 / 用量统计的数据入口）。
@@ -23,6 +29,10 @@ import java.util.List;
 public class ModelService {
 
     private static final Logger log = LoggerFactory.getLogger(ModelService.class);
+
+    /** W199 聚合后端模型候选用（可选注入，离线单测时可为 null） */
+    @Autowired(required = false)
+    private BackendPoolService backendPoolService;
 
     /** 全部模型（按名升序，管理列表用） */
     public List<AiModel> list() {
@@ -57,10 +67,21 @@ public class ModelService {
      * @return 命中的档位记录；无匹配（含该模型未登记）返回 {@code null}
      */
     public AiModel selectTier(String requestModel, int keyLevel) {
+        return selectTier(requestModel, keyLevel, null);
+    }
+
+    /**
+     * 按 Key 等级与上下文上限选档（W199，2026-12-30）。
+     *
+     * @param maxContextLength Key 的最大上下文长度；null / <=0 = 不限。
+     *                         设置上限时仅考虑 {@code context_length <= 上限} 的档位。
+     */
+    public AiModel selectTier(String requestModel, int keyLevel, Integer maxContextLength) {
         if (requestModel == null || requestModel.isBlank()) {
             return null;
         }
         String target = requestModel.trim();
+        boolean capped = maxContextLength != null && maxContextLength > 0;
         AiModel best = null;
         for (AiModel m : AiModel.all()) {
             if (m.getModelName() == null || !m.getModelName().trim().equalsIgnoreCase(target)) {
@@ -73,14 +94,21 @@ public class ModelService {
             if (minLevel > keyLevel) {
                 continue;
             }
+            Integer ctx = m.getContextLength();
+            if (capped) {
+                // 上限存在时，上下文未知（null）的旧档位不暴露，避免超上限误放行
+                if (ctx == null || ctx <= 0 || ctx > maxContextLength) {
+                    continue;
+                }
+            }
             // 多档合规时取上下文最大的（未设上下文的档排在最后）
             if (best == null) {
                 best = m;
                 continue;
             }
             int bestCtx = best.getContextLength() == null ? -1 : best.getContextLength();
-            int ctx = m.getContextLength() == null ? -1 : m.getContextLength();
-            if (ctx > bestCtx) {
+            int candidateCtx = ctx == null ? -1 : ctx;
+            if (candidateCtx > bestCtx) {
                 best = m;
             }
         }
@@ -108,6 +136,111 @@ public class ModelService {
                 continue;
             }
             result.add(m);
+        }
+        return result;
+    }
+
+    /** 按模型名（忽略大小写）取全部档位（W199 管理端统一契约） */
+    public List<AiModel> tiersByNameIgnoreCase(String modelName) {
+        return tiersOf(modelName);
+    }
+
+    /**
+     * 复制一条同名模型档位（W199：从已有档位复制并改上下文/等级/权限，不丢定价与卡片属性）。
+     *
+     * @param id            源档位 id
+     * @param contextLength 新档位上下文（>0，必填）
+     * @param minLevel      新档位最低等级（null 沿用源档位，<0 归一为 0）
+     * @return 新建档位
+     */
+    public AiModel duplicateTier(Long id, Integer contextLength, Integer minLevel) {
+        AiModel source = AiModel.findById(id);
+        if (source == null) {
+            throw new IllegalArgumentException("源模型档位不存在：" + id);
+        }
+        if (contextLength == null || contextLength <= 0) {
+            throw new IllegalArgumentException("新档位上下文长度必须大于 0");
+        }
+        String name = source.getModelName();
+        if (findTierConflict(name, contextLength, null) != null) {
+            throw new IllegalArgumentException("模型已存在：" + name + "（上下文 " + contextLength + "）");
+        }
+        AiModel copy = new AiModel();
+        copy.setModelName(name);
+        copy.setDisplayName(source.getDisplayName());
+        copy.setPromptPricePerM(source.getPromptPricePerM());
+        copy.setCompletionPricePerM(source.getCompletionPricePerM());
+        copy.setCurrency(source.getCurrency());
+        copy.setEnabled(source.isEnabled());
+        copy.setContextLength(contextLength);
+        copy.setMaxOutputTokens(source.getMaxOutputTokens());
+        copy.setInputTypes(source.getInputTypes());
+        copy.setReasoningLevel(source.getReasoningLevel());
+        copy.setMinLevel(minLevel == null ? source.getMinLevel() : Math.max(0, minLevel));
+        copy.setTierConcurrency(source.getTierConcurrency());
+        copy.save();
+        log.info("[model] 复制同名档位: source={}, newId={}, model={}, ctx={}, minLevel={}",
+                id, copy.getId(), name, contextLength, copy.getMinLevel());
+        return copy;
+    }
+
+    /**
+     * 聚合后端模型候选（W199：只读探测，不写库）。
+     * <p>
+     * 逐后端探测 {@code /v1/models}（失败则退化为该后端已保存的 models_json），
+     * 按小写模型名汇总去重，给出上下文长度与承载后端列表、以及当前注册档位数。
+     */
+    public List<Map<String, Object>> aggregateFromBackends() {
+        Map<String, Map<String, Object>> merged = new LinkedHashMap<>();
+        List<BackendPool> pools = BackendPool.all();
+        for (BackendPool pool : pools) {
+            if (pool == null || pool.getBackendId() == null || pool.getBackendId().isBlank()) {
+                continue;
+            }
+            List<String> names = new ArrayList<>();
+            Integer ctx = null;
+            if (backendPoolService != null) {
+                BackendPoolService.DiscoveryResult r = backendPoolService.fetchModelsForPreview(pool);
+                if (r.ok() && r.names() != null) {
+                    names = new ArrayList<>(r.names());
+                    ctx = r.contextLength();
+                }
+            }
+            if (names.isEmpty()) {
+                names = new ArrayList<>(ModelNameList.parse(pool.getModelsJson()));
+                if (ctx == null) {
+                    ctx = pool.getContextLength();
+                }
+            }
+            final Integer backendCtx = ctx;
+            for (String raw : names) {
+                if (raw == null || raw.isBlank()) {
+                    continue;
+                }
+                String name = raw.trim();
+                String norm = name.toLowerCase(Locale.ROOT);
+                Map<String, Object> entry = merged.computeIfAbsent(norm, k -> {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("modelName", name);
+                    m.put("contextLength", backendCtx);
+                    m.put("backends", new ArrayList<String>());
+                    return m;
+                });
+                @SuppressWarnings("unchecked")
+                List<String> sources = (List<String>) entry.get("backends");
+                sources.add(pool.getBackendId());
+                if (ctx != null && ctx > 0) {
+                    Integer prev = (Integer) entry.get("contextLength");
+                    if (prev == null || ctx > prev) {
+                        entry.put("contextLength", ctx);
+                    }
+                }
+            }
+        }
+        List<Map<String, Object>> result = new ArrayList<>(merged.values());
+        for (Map<String, Object> entry : result) {
+            String name = (String) entry.get("modelName");
+            entry.put("registeredTiers", tiersByNameIgnoreCase(name).size());
         }
         return result;
     }

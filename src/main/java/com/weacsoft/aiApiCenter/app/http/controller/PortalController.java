@@ -1,8 +1,10 @@
 package com.weacsoft.aiApiCenter.app.http.controller;
 
 import com.weacsoft.aiApiCenter.app.model.AdminUser;
+import com.weacsoft.aiApiCenter.app.model.ApiKey;
 import com.weacsoft.aiApiCenter.app.service.AccessRequestService;
 import com.weacsoft.aiApiCenter.app.service.ApiKeyService;
+import com.weacsoft.aiApiCenter.app.service.ModelVisibilityService;
 import com.weacsoft.jaravel.vendor.http.controller.request.Request;
 import com.weacsoft.jaravel.vendor.http.controller.response.Response;
 import com.weacsoft.jaravel.vendor.http.controller.response.ResponseBuilder;
@@ -11,6 +13,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Controller;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 用户门户（需求 2/5 的用户侧）：普通师生经统一身份认证登录后在此
@@ -39,19 +42,26 @@ public class PortalController {
     private final AccessRequestService accessRequestService;
     private final ApiKeyService apiKeyService;
     private final CurrentAdmin currentAdmin;
+    private final ModelVisibilityService modelVisibilityService;
 
     public PortalController(AccessRequestService accessRequestService,
                             ApiKeyService apiKeyService,
-                            CurrentAdmin currentAdmin) {
+                            CurrentAdmin currentAdmin,
+                            ModelVisibilityService modelVisibilityService) {
         this.accessRequestService = accessRequestService;
         this.apiKeyService = apiKeyService;
         this.currentAdmin = currentAdmin;
+        this.modelVisibilityService = modelVisibilityService;
     }
 
     /** 门户首页：申请入口 + 我的申请 + 我的 Key。 */
     public Response index(Request request) {
         AdminUser me = currentAdmin.ofOrAnonymous(request);
-        if (me.isAdmin()) {
+        // W199：免认证模式（app.admin.auth-enabled=false）由 LocalDevAdminShim 注入虚拟管理员
+        // （id=-1，role=admin）用于页面展示，它不是真实管理员账号，不应把 /portal 重定向走，
+        // 否则免认证下 /portal 永远 302 到 /admin、门户页无法渲染。真实管理员（id 为正）才重定向。
+        boolean realAdmin = me.isAdmin() && me.getId() != null && me.getId() > 0;
+        if (realAdmin) {
             // 管理员不需要门户，直接回后台
             return ResponseBuilder.redirect("/admin");
         }
@@ -61,6 +71,29 @@ public class PortalController {
                 accessRequestService.listByUser(me.getId());
         List<com.weacsoft.aiApiCenter.app.model.ApiKey> myKeys =
                 apiKeyService.listByOwner(me.getId());
+
+        // W199：用户端只展示「可用模型」和「上下文」，口径与 /v1/models 完全一致
+        // （ModelVisibilityService.visibleModelsFor(key)）。无 Key 时可见列表为空，
+        // 不输出任何后端地址/后端名/并发数/档位明细/min_level。
+        ApiKey bestKey = pickVisibleKey(myKeys);
+        List<Map<String, Object>> visibleRows = new java.util.ArrayList<>();
+        List<String> modelOptions = new java.util.ArrayList<>();
+        if (bestKey != null) {
+            for (Map<String, Object> row : modelVisibilityService.visibleModelsFor(bestKey)) {
+                Object id = row.get("id");
+                if (id == null) {
+                    continue;
+                }
+                String model = String.valueOf(id);
+                Object ctx = row.get("context_length");
+                Integer ctxLen = ctx instanceof Number n ? n.intValue() : parseIntOrNull(ctx == null ? null : String.valueOf(ctx));
+                Map<String, Object> safe = new java.util.LinkedHashMap<>();
+                safe.put("model", model);
+                safe.put("context", formatContext(ctxLen));
+                visibleRows.add(safe);
+                modelOptions.add(model);
+            }
+        }
 
         return ResponseBuilder.view("portal.index", ResponseBuilder.map(
                 "title", "我的申请",
@@ -74,10 +107,54 @@ public class PortalController {
                                 .equals(r.getStatus())).count(),
                 "keys", myKeys,
                 "keyTotal", myKeys.size(),
-                "models", accessRequestService.availableModels(),
+                "visibleModels", visibleRows,
+                "visibleModelTotal", visibleRows.size(),
+                "models", modelOptions,
                 "message", message,
-                "active", "portal"
+                "active", "portal",
+                // W199：门户页不渲染管理侧栏/页脚（含「后端」等管理词），用户端只看到内容区
+                "portalLayout", true
         ));
+    }
+
+    /** 有多个 Key 时取等级最高者展示其可见模型，与 highest level 的 /v1/models 口径一致。 */
+    private static ApiKey pickVisibleKey(List<ApiKey> keys) {
+        ApiKey best = null;
+        for (ApiKey k : keys) {
+            if (!Boolean.TRUE.equals(k.getEnabled())) {
+                continue;
+            }
+            if (best == null || k.getLevel() > best.getLevel()) {
+                best = k;
+            }
+        }
+        return best != null ? best : (keys.isEmpty() ? null : keys.get(0));
+    }
+
+    /** 上下文长度展示：token 以 M / K 为单位（硬规矩），null/0 显示「不限」。 */
+    private static String formatContext(Integer contextLength) {
+        if (contextLength == null || contextLength <= 0) {
+            return "不限";
+        }
+        int cl = contextLength;
+        if (cl >= 1048576 && cl % 1048576 == 0) {
+            return (cl / 1048576) + "M token";
+        }
+        if (cl >= 1024 && cl % 1024 == 0) {
+            return (cl / 1024) + "K token";
+        }
+        return cl + " token";
+    }
+
+    private static Integer parseIntOrNull(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return Integer.valueOf(value.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     /**

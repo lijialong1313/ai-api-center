@@ -128,6 +128,16 @@ public class ApiKeyService {
      */
     public CreatedKey create(String label, int weight, int level, int concurrency, Long ownerId,
                              int quotaTokens, int rpmLimit, int tpmLimit) {
+        return create(label, weight, level, concurrency, ownerId, quotaTokens, rpmLimit, tpmLimit, null);
+    }
+
+    /**
+     * 新建 Key（W199 增加最大上下文长度限制）。
+     *
+     * @param maxContextLength 该 Key 允许的最大上下文长度，null / &lt;=0 = 不限
+     */
+    public CreatedKey create(String label, int weight, int level, int concurrency, Long ownerId,
+                             int quotaTokens, int rpmLimit, int tpmLimit, Integer maxContextLength) {
         String plaintext = generatePlaintext();
         ApiKey key = new ApiKey();
         key.setKeyHash(sha256(plaintext));
@@ -141,6 +151,7 @@ public class ApiKeyService {
         key.setQuotaTokens(Math.max(0, quotaTokens));
         key.setRpmLimit(Math.max(0, rpmLimit));
         key.setTpmLimit(Math.max(0, tpmLimit));
+        key.setMaxContextLength(normalizeMaxContext(maxContextLength));
         key.setEnabled(true);
         key.setCreatedAt(TimestampFill.nowString());
         key.setUpdatedAt(TimestampFill.nowString());
@@ -149,6 +160,11 @@ public class ApiKeyService {
                 saved != null ? saved.getId() : null, label, key.getWeight(), key.getConcurrency(), ownerId,
                 key.getQuotaTokens(), key.getRpmLimit(), key.getTpmLimit());
         return new CreatedKey(saved, plaintext);
+    }
+
+    /** 最大上下文长度归一：null / <=0 = 不限（null） */
+    public static Integer normalizeMaxContext(Integer value) {
+        return value == null || value <= 0 ? null : value;
     }
 
     /** 全部 Key（不含明文） */
@@ -224,6 +240,14 @@ public class ApiKeyService {
     public ApiKey update(Long id, String label, Integer weight, Boolean enabled,
                          Integer level, Integer concurrency,
                          Integer quotaTokens, Integer rpmLimit, Integer tpmLimit) {
+        return update(id, label, weight, enabled, level, concurrency, quotaTokens, rpmLimit, tpmLimit, null);
+    }
+
+    /** 修改 Key（W199 增加最大上下文长度，null=不改） */
+    public ApiKey update(Long id, String label, Integer weight, Boolean enabled,
+                         Integer level, Integer concurrency,
+                         Integer quotaTokens, Integer rpmLimit, Integer tpmLimit,
+                         Integer maxContextLength) {
         ApiKey key = ApiKey.findById(id);
         if (key == null) {
             return null;
@@ -253,6 +277,9 @@ public class ApiKeyService {
         }
         if (tpmLimit != null) {
             key.setTpmLimit(Math.max(0, tpmLimit));
+        }
+        if (maxContextLength != null) {
+            key.setMaxContextLength(normalizeMaxContext(maxContextLength));
         }
         key.setUpdatedAt(TimestampFill.nowString());
         ApiKey saved = key.save();

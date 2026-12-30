@@ -34,6 +34,7 @@
             <h2 class="md-card-title">API Key</h2>
             <div class="md-hint" style="margin-top:4px">管理网关访问凭证：权重决定分配份额，等级决定可用后端层级，会话并发限制同一 Key 的并行请求数。</div>
             <div class="md-hint" style="margin-top:2px">配额与限速：日 token 配额与 RPM / TPM 阈值均为 0 表示不限；超限返回 429（限速在准入之后检查，不占准入槽位）。</div>
+            <div class="md-hint" style="margin-top:2px">上下文上限（token）：留空或 0 = 不限，控制该 Key 可选的最大上下文档位；仅管理端可配置；用户端不可见后端与并发档位。</div>
         </div>
         <div style="display:flex;align-items:center;gap:10px">
             <span class="md-chip md-chip--neutral">共 {{ $keyTotal }} 个</span>
@@ -55,6 +56,7 @@
             <th>权重</th>
             <th>等级</th>
             <th>会话并发</th>
+            <th>上下文上限</th>
             <th>配额 / 限速</th>
             <th>状态</th>
             <th>最近使用</th>
@@ -97,6 +99,13 @@
             <td><span class="md-chip">{{ $key->getWeight() }}</span></td>
             <td><span class="md-chip">{{ $key->getLevel() }}</span></td>
             <td><span class="md-chip">{{ $key->getConcurrency() }}</span></td>
+            <td>
+                @if(isset($keyCtxLabels[$key->getId()]))
+                <span class="md-chip md-chip--primary">{{ $keyCtxLabels[$key->getId()] }} token</span>
+                @else
+                <span class="muted">不限</span>
+                @endif
+            </td>
             <td>
                 {{-- 三阈值摘要：日配额 / RPM / TPM，0=不限显示「不限」 --}}
                 <div class="md-hint" style="line-height:1.5">
@@ -199,6 +208,11 @@
                         <input class="md-input" type="number" id="newKeyTpm" name="tpmLimit" value="0" min="0">
                         <div class="md-hint">每分钟 token 数上限，0=不限；超限 429</div>
                     </div>
+                    <div class="md-field md-field--full">
+                        <label for="newKeyMaxContext">上下文上限（token）</label>
+                        <input class="md-input" type="number" id="newKeyMaxContext" name="maxContextLength" min="0" placeholder="留空或 0 = 不限">
+                        <div class="md-hint">选档时只考虑 context_length ≤ 该值的模型档位；仅管理端可配置，用户端不可见后端与并发档位</div>
+                    </div>
                 </div>
             </div>
             <div class="md-dialog-actions">
@@ -252,6 +266,11 @@
                         <label>TPM（每分钟 token 数）</label>
                         <input class="md-input" type="number" name="tpmLimit" value="{{ $key->getTpmLimit() }}" min="0">
                         <div class="md-hint">每分钟 token 数上限，0=不限；超限 429</div>
+                    </div>
+                    <div class="md-field md-field--full">
+                        <label>上下文上限（token）</label>
+                        <input class="md-input" type="number" name="maxContextLength" value="{{ $key->getMaxContextLength() }}" min="0" placeholder="留空或 0 = 不限">
+                        <div class="md-hint">留空或填 0 表示不限；仅管理端可配置，用户端不可见后端与并发档位</div>
                     </div>
                 </div>
             </div>

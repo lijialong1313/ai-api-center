@@ -313,7 +313,7 @@
         .md-empty-title { font-size: 16px; font-weight: 600; }
         .md-empty-sub { font-size: 13px; color: var(--md-on-surface-variant); margin-top: 4px; }
 
-        /* ---------- 服务商卡片（2026-12-23 后端管理卡片式改版） ---------- */
+        /* ---------- 服务商卡片（2026-12-23 服务卡片式改版） ---------- */
         .md-card-stack { display: flex; flex-direction: column; gap: 16px; }
         .provider-card { padding: 18px 20px; }
         .provider-card .md-card-header { margin-bottom: 10px; }
@@ -389,6 +389,7 @@
 </head>
 <body data-flash-message="">
 <div class="md-shell">
+    @if(!isset($portalLayout) || empty($portalLayout))
     <aside class="md-drawer" id="mdDrawer">
         <div class="md-drawer-brand">
             <div class="md-logo">AI</div>
@@ -440,6 +441,7 @@
         </div>
     </aside>
     <div class="md-scrim" onclick="mdToggleDrawer(false)"></div>
+    @endif
     <div class="md-main">
         <header class="md-topbar">
             <button type="button" class="md-icon-btn md-topbar-burger" onclick="mdToggleDrawer()" aria-label="打开导航菜单">
@@ -558,16 +560,8 @@
     // 一键自动创建确认：mdConfirm 返回 Promise，直接写在 onsubmit 里会恒 truthy（取消也
     // 继续默认提交，且回调里又手动 submit → 双提交）。改为 onsubmit 返回 mdAutoCreateConfirm()，
     // 它返回 false 阻止默认提交，用户点「确定」后才手动提交一次。
-    window.mdAutoCreateConfirm = function () {
-        mdConfirm('自动汇总所有 GPU 后端探测到的模型并批量注册（默认未定价、启用；已存在的跳过）。确定继续？', '一键自动创建')
-            .then(function (ok) {
-                if (ok) {
-                    var f = document.getElementById('autoCreateForm');
-                    if (f) { f.submit(); }
-                }
-            });
-        return false;
-    };
+    // 注：该函数只服务模型管理页的「一键自动创建」表单，文案含管理词，
+    // 因此定义在 models.blade 的 section 内，不放在公共布局（门户页不渲染）。
 
     document.addEventListener('click', function (e) {
         var t = e.target;

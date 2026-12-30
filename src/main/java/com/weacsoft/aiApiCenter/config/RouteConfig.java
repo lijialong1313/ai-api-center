@@ -147,6 +147,9 @@ public class RouteConfig {
                 // 冒烟测试（用户 2026-12-24 需求）：向所选模型发真实短提示并校验返回内容非空，
                 // 与 /health 探活、只判 HTTP 2xx 的模型测试并列，互不替代。
                 protectedAdmin.post("/backends/smoke-test", adminController::smokeTestBackend);
+                // W199：后端「模型档位与并发」（backend_model_tiers），与后端连接面板分离
+                protectedAdmin.post("/backends/tiers/save", adminController::saveBackendModelTier);
+                protectedAdmin.post("/backends/tiers/delete", adminController::deleteBackendModelTier);
 
                 // 模型管理（定价 / 计费 / 用量）
                 protectedAdmin.get("/models", adminController::models);
@@ -158,6 +161,10 @@ public class RouteConfig {
                 protectedAdmin.post("/models/auto-create", adminController::autoCreateModels);
                 // 服务商卡片「模型展开配置」保存（显示名/上下文/最大输出/输入/推理）
                 protectedAdmin.post("/models/card-config", adminController::updateModelCardConfig);
+                // W199：后端模型聚合候选确认入库 / 复制同名档位 / 示例档位幂等应用
+                protectedAdmin.post("/models/aggregate-confirm", adminController::confirmAggregateCandidates);
+                protectedAdmin.post("/models/tiers/duplicate", adminController::duplicateModelTier);
+                protectedAdmin.post("/models/apply-example-tiers", adminController::applyExampleModelTiers);
 
                 // 访问申请审批（需求 2/5）
                 protectedAdmin.get("/requests", adminController::requests);

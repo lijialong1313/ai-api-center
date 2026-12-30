@@ -10,6 +10,43 @@
 </div>
 @endif
 
+{{-- ============ ⓪ 可用模型与上下文（只读，与 /v1/models 同口径） ============ --}}
+<div class="md-card">
+    <div class="md-card-header">
+        <div>
+            <h2 class="md-card-title">可用模型与上下文</h2>
+            <div class="md-hint" style="margin-top:4px">以下为你当前可用的模型与上下文上限，仅供查看；配置由管理端统一维护。</div>
+        </div>
+        <span class="md-chip md-chip--neutral">共 {{ $visibleModelTotal }} 个</span>
+    </div>
+    @if(empty($visibleModels))
+    <div class="md-empty">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 3h-1V1h-2v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11z"/></svg>
+        <div class="md-empty-title">暂无可用模型</div>
+        <div class="md-empty-sub">提交申请并通过审批，或联系管理员开通后即可查看</div>
+    </div>
+    @else
+    <div class="md-table-wrap" style="box-shadow: none; margin-bottom: 0;">
+        <table class="md-table">
+            <thead>
+            <tr>
+                <th>可用模型</th>
+                <th>上下文</th>
+            </tr>
+            </thead>
+            <tbody>
+            @foreach($visibleModels as $vm)
+            <tr>
+                <td><span class="md-chip md-chip--primary">{{ $vm['model'] }}</span></td>
+                <td>{{ $vm['context'] }}</td>
+            </tr>
+            @endforeach
+            </tbody>
+        </table>
+    </div>
+    @endif
+</div>
+
 {{-- ============ ① 申请新模型 ============ --}}
 <div class="md-card">
     <div class="md-card-header">
@@ -31,10 +68,10 @@
                     <option value="{{ $m }}">{{ $m }}</option>
                     @endforeach
                 @else
-                    <option value="" disabled>暂无可申请的模型（请联系管理员配置后端）</option>
+                    <option value="" disabled>暂无可申请的模型（请联系管理员）</option>
                 @endif
             </select>
-            <div class="md-hint">下拉为空表示管理员尚未配置任何可用后端</div>
+            <div class="md-hint">下拉为空表示暂无可用模型</div>
         </div>
         <div class="md-field" style="flex:2;min-width:240px;margin-bottom:0">
             <label for="purposeInput">用途说明</label>

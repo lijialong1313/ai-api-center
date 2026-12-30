@@ -57,6 +57,18 @@ public class AdmissionState {
     /** 档位并发键 → 当前在途数 */
     private final Map<String, Integer> tierInflight = new ConcurrentHashMap<>();
 
+    /**
+     * 后端模型档位并发配额（W199，2026-12-30）：{@code backendId@modelName@contextLength}
+     * （全小写归一）→ 并发上限。来源于 backend_model_tiers.tier_concurrency。
+     */
+    private final Map<String, Integer> backendTierConcurrency = new ConcurrentHashMap<>();
+
+    /** 后端模型档位键 → 当前在途数 */
+    private final Map<String, Integer> backendTierInflight = new ConcurrentHashMap<>();
+
+    /** requestId → 占用的后端模型档位键（释放时扣减） */
+    private final Map<String, String> occupancyBackendTier = new ConcurrentHashMap<>();
+
     /** requestId → 占用信息（幂等释放用：同一请求只能释放一次） */
     private final Map<String, Occupancy> occupancies = new ConcurrentHashMap<>();
 
@@ -108,6 +120,22 @@ public class AdmissionState {
      */
     public boolean tryAcquire(String requestId, String sessionId, int sessionLimit,
                               String backendId, int estTokens, String modelKey, int tierConcurrency) {
+        return tryAcquire(requestId, sessionId, sessionLimit, backendId, estTokens,
+                modelKey, tierConcurrency, null, 0);
+    }
+
+    /**
+     * 三档并发准入（W199）：会话名额 + 后端模型档位并发 + W176 全局档位并发 + 后端总容量。
+     * <p>
+     * 所有档位检查均在后端槽位 acquire <b>之前</b>进行；任一档位满时只回滚已取得的
+     * 会话名额与先取得的档位名额，<b>绝不减 backendInflight</b>（W176 根因二修复）。
+     *
+     * @param backendTierKey      后端档位键 {@code backendId@modelName@contextLength}（小写归一）
+     * @param backendTierQuota    该后端档位允许并发（&lt;=0=不限）
+     */
+    public boolean tryAcquire(String requestId, String sessionId, int sessionLimit,
+                              String backendId, int estTokens, String modelKey, int tierConcurrency,
+                              String backendTierKey, int backendTierQuota) {
         if (requestId == null || backendId == null) {
             return false;
         }
@@ -170,6 +198,33 @@ public class AdmissionState {
                 return false;
             }
         }
+        // 2.6) 后端模型档位并发名额（W199）：backendId@modelName@contextLength 独立计数。
+        final String bTierKey = (backendTierKey == null || backendTierKey.isBlank() || backendTierQuota <= 0)
+                ? null : normalizeTierKey(backendTierKey);
+        if (bTierKey != null) {
+            final boolean[] bTierAcquired = {false};
+            backendTierInflight.compute(bTierKey, (key, current) -> {
+                int used = current == null ? 0 : current;
+                if (used < backendTierQuota) {
+                    bTierAcquired[0] = true;
+                    return used + 1;
+                }
+                return used;
+            });
+            if (!bTierAcquired[0]) {
+                // 同 W176 根因二修复：只回滚已取得的全局档位与会话名额，不碰 backendInflight
+                if (tierKey != null) {
+                    tierInflight.computeIfPresent(tierKey, (key, current) -> {
+                        int next = current - 1;
+                        return next <= 0 ? 0 : next;
+                    });
+                }
+                if (sessionAcquired[0]) {
+                    rollbackSession(sessionId);
+                }
+                return false;
+            }
+        }
         final boolean[] acquired = {false};
         backendInflight.compute(backendId, (key, current) -> {
             int used = current == null ? 0 : current;
@@ -187,6 +242,12 @@ public class AdmissionState {
                     return next <= 0 ? 0 : next;
                 });
             }
+            if (bTierKey != null) {
+                backendTierInflight.computeIfPresent(bTierKey, (key, current) -> {
+                    int next = current - 1;
+                    return next <= 0 ? 0 : next;
+                });
+            }
             if (sessionAcquired[0]) {
                 rollbackSession(sessionId);
             }
@@ -196,6 +257,9 @@ public class AdmissionState {
         occupancies.put(requestId, new Occupancy(sessionId, backendId));
         if (tierKey != null) {
             occupancyTier.put(requestId, tierKey);
+        }
+        if (bTierKey != null) {
+            occupancyBackendTier.put(requestId, bTierKey);
         }
         if (estTokens > 0) {
             estimatedTokens.put(requestId, estTokens);
@@ -233,6 +297,13 @@ public class AdmissionState {
         String tierKey = occupancyTier.remove(requestId);
         if (tierKey != null) {
             tierInflight.computeIfPresent(tierKey, (key, current) -> {
+                int next = current - 1;
+                return next <= 0 ? 0 : next;
+            });
+        }
+        String bTierKey = occupancyBackendTier.remove(requestId);
+        if (bTierKey != null) {
+            backendTierInflight.computeIfPresent(bTierKey, (key, current) -> {
                 int next = current - 1;
                 return next <= 0 ? 0 : next;
             });
@@ -306,6 +377,42 @@ public class AdmissionState {
         } else {
             tierConcurrency.put(tierKey, concurrency);
         }
+    }
+
+    /** 登记后端模型档位并发（W199）；键全小写归一 */
+    public void setBackendTierConcurrency(String backendTierKey, int concurrency) {
+        if (backendTierKey == null || backendTierKey.isBlank()) {
+            return;
+        }
+        String key = normalizeTierKey(backendTierKey);
+        if (concurrency <= 0) {
+            backendTierConcurrency.remove(key);
+        } else {
+            backendTierConcurrency.put(key, concurrency);
+        }
+    }
+
+    /** 后端模型档位配额（未登记返回 0） */
+    public int backendTierConcurrencyOf(String backendTierKey) {
+        if (backendTierKey == null || backendTierKey.isBlank()) {
+            return 0;
+        }
+        Integer c = backendTierConcurrency.get(normalizeTierKey(backendTierKey));
+        return c == null ? 0 : c;
+    }
+
+    /** 后端模型档位当前在途（未登记返回 0） */
+    public int backendTierInflightOf(String backendTierKey) {
+        if (backendTierKey == null || backendTierKey.isBlank()) {
+            return 0;
+        }
+        Integer used = backendTierInflight.get(normalizeTierKey(backendTierKey));
+        return used == null ? 0 : used;
+    }
+
+    /** 后端档位键归一：全小写并去空白 */
+    public static String normalizeTierKey(String key) {
+        return key == null ? "" : key.trim().toLowerCase(java.util.Locale.ROOT);
     }
 
     /** 某「后端 + 档位」的并发配额（未登记返回 0=不受限） */
@@ -444,6 +551,9 @@ public class AdmissionState {
         tierConcurrency.clear();
         tierInflight.clear();
         occupancyTier.clear();
+        backendTierConcurrency.clear();
+        backendTierInflight.clear();
+        occupancyBackendTier.clear();
         occupancies.clear();
         estimatedTokens.clear();
         predictedMillis.clear();

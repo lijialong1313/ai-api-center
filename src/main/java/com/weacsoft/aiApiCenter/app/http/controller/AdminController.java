@@ -4,10 +4,14 @@ import com.weacsoft.aiApiCenter.app.model.AdminUser;
 import com.weacsoft.aiApiCenter.app.model.AiModel;
 import com.weacsoft.aiApiCenter.app.model.ApiKey;
 import com.weacsoft.aiApiCenter.app.model.BackendPool;
+import com.weacsoft.aiApiCenter.app.model.BackendModelTier;
+import com.weacsoft.aiApiCenter.app.service.AiModelService;
 import com.weacsoft.aiApiCenter.app.service.ApiKeyService;
+import com.weacsoft.aiApiCenter.app.service.BackendModelTierService;
 import com.weacsoft.aiApiCenter.app.service.BackendPoolService;
 import com.weacsoft.aiApiCenter.app.service.AdminUserService;
 import com.weacsoft.aiApiCenter.app.service.AccessRequestService;
+import com.weacsoft.aiApiCenter.app.service.ModelVisibilityService;
 import com.weacsoft.aiApiCenter.app.service.UserAdminService;
 import com.weacsoft.aiApiCenter.app.service.ModelService;
 import com.weacsoft.aiApiCenter.app.service.ModelValidation;
@@ -53,6 +57,9 @@ public class AdminController {
     private final SettingService settingService;
     private final HealthCheckScheduler healthCheckScheduler;
     private final UsageLogService usageLogService;
+    private final BackendModelTierService backendModelTierService;
+    private final ModelVisibilityService modelVisibilityService;
+    private final AiModelService aiModelService;
 
     public AdminController(ApiKeyService apiKeyService,
                            BackendPoolService backendPoolService,
@@ -65,7 +72,10 @@ public class AdminController {
                            StatsService statsService,
                            SettingService settingService,
                            HealthCheckScheduler healthCheckScheduler,
-                           UsageLogService usageLogService) {
+                           UsageLogService usageLogService,
+                           BackendModelTierService backendModelTierService,
+                           ModelVisibilityService modelVisibilityService,
+                           AiModelService aiModelService) {
         this.apiKeyService = apiKeyService;
         this.backendPoolService = backendPoolService;
         this.configCache = configCache;
@@ -78,6 +88,9 @@ public class AdminController {
         this.settingService = settingService;
         this.healthCheckScheduler = healthCheckScheduler;
         this.usageLogService = usageLogService;
+        this.backendModelTierService = backendModelTierService;
+        this.modelVisibilityService = modelVisibilityService;
+        this.aiModelService = aiModelService;
     }
 
     // ==================== 首页 ====================
@@ -126,12 +139,20 @@ public class AdminController {
             request.removeSessionAttribute(SESSION_FLASH_MESSAGE);
         }
         List<ApiKey> keys = apiKeyService.list();
+        java.util.Map<Long, String> keyCtxLabels = new java.util.HashMap<>();
+        for (ApiKey k : keys) {
+            String label = formatContextLength(k.getMaxContextLength());
+            if (label != null) {
+                keyCtxLabels.put(k.getId(), label);
+            }
+        }
         return ResponseBuilder.view("admin.api-keys", ResponseBuilder.map(
                 "title", "API Key 管理",
                 "user", currentAdmin.ofOrAnonymous(request),
                 "keys", keys,
                 // 集合长度在控制器算好传进去：Blade 里没有 size() 函数
                 "keyTotal", keys.size(),
+                "keyCtxLabels", keyCtxLabels,
                 "newKey", newKey,
                 "message", message,
                 "active", "api-keys"
@@ -173,6 +194,13 @@ public class AdminController {
         if (request.input("tpmLimit") != null && tpmLimit == null) {
             return ResponseBuilder.error(400, "tpmLimit 必须是整数");
         }
+        Integer maxContextLength = parseIntOrNull(request.input("maxContextLength"));
+        if (request.input("maxContextLength") != null && maxContextLength == null) {
+            return ResponseBuilder.error(400, "maxContextLength 必须是整数");
+        }
+        if (maxContextLength != null && maxContextLength < 0) {
+            return ResponseBuilder.error(400, "maxContextLength 不能小于 0");
+        }
         ApiKeyService.CreatedKey created = apiKeyService.create(label,
                 weight == null ? 1 : weight,
                 level == null ? 0 : level,
@@ -180,7 +208,8 @@ public class AdminController {
                 null,
                 quotaTokens == null ? 0 : quotaTokens,
                 rpmLimit == null ? 0 : rpmLimit,
-                tpmLimit == null ? 0 : tpmLimit);
+                tpmLimit == null ? 0 : tpmLimit,
+                maxContextLength);
         // 明文经会话一次性传递，绝不进 URL（浏览器历史/访问日志/Referer 都会留下明文）
         request.putSession(SESSION_FLASH_NEW_KEY, created.plaintext());
         return ResponseBuilder.redirect("/admin/api-keys");
@@ -224,8 +253,16 @@ public class AdminController {
         if (request.input("tpmLimit") != null && tpmLimit == null) {
             return ResponseBuilder.error(400, "tpmLimit 必须是整数");
         }
-        apiKeyService.update(id, label, weight, enabled, level, concurrency,
-                quotaTokens, rpmLimit, tpmLimit);
+        // W199：null=不改，0=清空上限（不限）；负数按 400 拒绝
+        Integer maxContextLength = parseIntOrNull(request.input("maxContextLength"));
+        if (request.input("maxContextLength") != null && maxContextLength == null) {
+            return ResponseBuilder.error(400, "maxContextLength 必须是整数");
+        }
+        if (maxContextLength != null && maxContextLength < 0) {
+            return ResponseBuilder.error(400, "maxContextLength 不能小于 0");
+        }
+        ApiKey updated = apiKeyService.update(id, label, weight, enabled, level, concurrency,
+                quotaTokens, rpmLimit, tpmLimit, maxContextLength);
         return ResponseBuilder.redirect("/admin/api-keys");
     }
 
@@ -288,6 +325,9 @@ public class AdminController {
         // W180：模型行「上下文」标签的人类可读格式化（照参考站「1M」+ 用户单位规矩：token 以 M/K 为单位）。
         // Blade 里做整数除法/取模不可靠，统一在控制器算好传模板。
         java.util.Map<String, String> modelCtxLabels = new java.util.HashMap<>();
+        // W199：每个后端独立的「模型档位与并发」清单（backend_model_tiers）
+        java.util.Map<Long, java.util.List<BackendModelTier>> backendTiers = new java.util.LinkedHashMap<>();
+        java.util.Map<Long, String> backendTierCtxLabels = new java.util.HashMap<>();
         for (BackendPool b : backends) {
             java.util.List<String> names = com.weacsoft.aiApiCenter.app.service.ModelNameList
                     .parse(b.getModelsJson());
@@ -302,6 +342,14 @@ public class AdminController {
                     }
                 }
             }
+            java.util.List<BackendModelTier> tiers = backendModelTierService.tiersOf(b.getBackendId());
+            backendTiers.put(b.getId(), tiers);
+            for (BackendModelTier t : tiers) {
+                String label = formatContextLength(t.getContextLength());
+                if (label != null) {
+                    backendTierCtxLabels.put(t.getId(), label);
+                }
+            }
         }
         return ResponseBuilder.view("admin.backends", ResponseBuilder.map(
                 "title", "GPU 后端管理",
@@ -312,9 +360,67 @@ public class AdminController {
                 "modelNames", modelNames,
                 "modelConfig", modelConfig,
                 "modelCtxLabels", modelCtxLabels,
+                "backendTiers", backendTiers,
+                "backendTierCtxLabels", backendTierCtxLabels,
                 "message", request.query("message"),
                 "active", "backends"
         ));
+    }
+
+    /** W199：保存后端「模型档位与并发」条目（按 backendId+modelName+contextLength upsert）。 */
+    public Response saveBackendModelTier(Request request) {
+        String backendId = trimToNull(request.input("backendId"));
+        if (backendId == null) {
+            Long id = parseLong(request.input("id"));
+            BackendPool pool = id == null ? null : backendPoolService.get(id);
+            backendId = pool == null ? null : pool.getBackendId();
+        }
+        if (backendId == null) {
+            return ResponseBuilder.error(400, "缺少 backendId");
+        }
+        String modelName = trimToNull(request.input("modelName"));
+        if (modelName == null) {
+            return ResponseBuilder.error(400, "模型名必填");
+        }
+        Integer contextLength = parseIntOrNull(request.input("contextLength"));
+        if (contextLength == null || contextLength <= 0) {
+            return ResponseBuilder.error(400, "contextLength 必须是正整数");
+        }
+        Integer tierConcurrency = parseIntOrNull(request.input("tierConcurrency"));
+        if (request.input("tierConcurrency") != null && tierConcurrency == null) {
+            return ResponseBuilder.error(400, "tierConcurrency 必须是整数");
+        }
+        if (tierConcurrency != null && tierConcurrency <= 0) {
+            return ResponseBuilder.error(400, "tierConcurrency 必须大于 0 或留空");
+        }
+        Integer minLevel = parseIntOrNull(request.input("minLevel"));
+        if (request.input("minLevel") != null && minLevel == null) {
+            return ResponseBuilder.error(400, "minLevel 必须是整数");
+        }
+        if (minLevel != null && minLevel < 0) {
+            return ResponseBuilder.error(400, "minLevel 不能小于 0");
+        }
+        Boolean enabled = parseBool(request.input("enabled"));
+        try {
+            backendModelTierService.saveTier(backendId,
+                    modelName.toLowerCase(java.util.Locale.ROOT),
+                    contextLength, tierConcurrency,
+                    minLevel == null ? 0 : minLevel,
+                    enabled == null ? Boolean.TRUE : enabled);
+        } catch (IllegalArgumentException e) {
+            return ResponseBuilder.error(400, e.getMessage());
+        }
+        return ResponseBuilder.redirect("/admin/backends?message=" + urlEncode("档位已保存"));
+    }
+
+    /** W199：删除后端「模型档位与并发」条目。 */
+    public Response deleteBackendModelTier(Request request) {
+        Long id = parseLong(request.input("id"));
+        if (id == null) {
+            return ResponseBuilder.error(400, "缺少 id");
+        }
+        backendModelTierService.deleteTier(id);
+        return ResponseBuilder.redirect("/admin/backends?message=" + urlEncode("档位已删除"));
     }
 
     /**
@@ -847,6 +953,22 @@ public class AdminController {
     public Response models(Request request) {
         List<com.weacsoft.aiApiCenter.app.model.AiModel> models = modelService.list();
         java.util.Map<String, StatsService.ModelUsage> usage = statsService.byModel();
+        // W199：上下文展示带单位（token 以 M/K 为单位）+ 同名模型档位清单 + 后端聚合候选（只读，不自动写库）
+        java.util.Map<String, String> modelCtxLabels = new java.util.HashMap<>();
+        java.util.Map<String, List<com.weacsoft.aiApiCenter.app.model.AiModel>> modelTiersByName = new java.util.LinkedHashMap<>();
+        java.util.Set<String> namesSeen = new java.util.LinkedHashSet<>();
+        for (com.weacsoft.aiApiCenter.app.model.AiModel m : models) {
+            String name = m.getModelName();
+            String label = formatContextLength(m.getContextLength());
+            if (label != null) {
+                modelCtxLabels.put(String.valueOf(m.getId()), label);
+            }
+            if (namesSeen.add(name)) {
+                modelTiersByName.put(name, aiModelService.tiersByNameIgnoreCase(name));
+            }
+        }
+        List<java.util.Map<String, Object>> aggregateCandidates = normalizeCandidates(
+                aiModelService.aggregateFromBackends());
         return ResponseBuilder.view("admin.models", ResponseBuilder.map(
                 "title", "模型管理",
                 "user", currentAdmin.ofOrAnonymous(request),
@@ -854,9 +976,208 @@ public class AdminController {
                 "modelTotal", models.size(),
                 "usage", usage,
                 "totalCost", statsService.totalCost(),
+                "modelCtxLabels", modelCtxLabels,
+                "modelTiersByName", modelTiersByName,
+                "aggregateCandidates", aggregateCandidates,
                 "message", request.query("message"),
                 "active", "models"
         ));
+    }
+
+    /** 把 aggregateFromBackends() 的候选对象规整为模板可直接读取的 Map 列表（兼容 Record / POJO / Map）。 */
+    private static List<java.util.Map<String, Object>> normalizeCandidates(Object raw) {
+        List<java.util.Map<String, Object>> out = new java.util.ArrayList<>();
+        if (!(raw instanceof Iterable<?> it)) {
+            return out;
+        }
+        for (Object item : it) {
+            if (item == null) {
+                continue;
+            }
+            java.util.Map<String, Object> row = new java.util.LinkedHashMap<>();
+            if (item instanceof java.util.Map<?, ?> map) {
+                map.forEach((k, v) -> row.put(String.valueOf(k), v));
+            } else {
+                for (String field : java.util.List.of("modelName", "name", "model", "contextLength",
+                        "context", "tierConcurrency", "minLevel", "backendId", "backendIds", "backends")) {
+                    Object v = readBeanProperty(item, field);
+                    if (v != null) {
+                        row.put(field, v);
+                    }
+                }
+            }
+            out.add(row);
+        }
+        return out;
+    }
+
+    private static Object readBeanProperty(Object bean, String field) {
+        try {
+            java.lang.reflect.Method m = bean.getClass().getMethod("get" + Character.toUpperCase(field.charAt(0)) + field.substring(1));
+            return m.invoke(bean);
+        } catch (Exception ignored) {
+            try {
+                java.lang.reflect.Method m = bean.getClass().getMethod(field);
+                return m.invoke(bean);
+            } catch (Exception ignored2) {
+                return null;
+            }
+        }
+    }
+
+    /** W199：确认入库聚合后端模型候选（同 model+contextLength 已存在则跳过，幂等）。 */
+    public Response confirmAggregateCandidates(Request request) {
+        Integer count = parseIntOrNull(request.input("candidateCount"));
+        int n = count == null ? 0 : Math.min(count, 200);
+        int created = 0;
+        for (int i = 0; i < n; i++) {
+            if (request.input("cand_" + i + "_selected") == null) {
+                continue;
+            }
+            String name = trimToNull(request.input("cand_" + i + "_model"));
+            Integer ctx = parseIntOrNull(request.input("cand_" + i + "_ctx"));
+            Integer minLevel = parseIntOrNull(request.input("cand_" + i + "_minlevel"));
+            Integer tierConcurrency = parseIntOrNull(request.input("cand_" + i + "_tiercon"));
+            if (name == null || ctx == null || ctx <= 0) {
+                continue;
+            }
+            boolean exists = false;
+            for (com.weacsoft.aiApiCenter.app.model.AiModel existing : aiModelService.tiersByNameIgnoreCase(name)) {
+                Integer ec = existing.getContextLength();
+                if (ec != null && ec.intValue() == ctx.intValue()) {
+                    exists = true;
+                    break;
+                }
+            }
+            if (exists) {
+                continue;
+            }
+            try {
+                modelService.create(name, null, null, null, null, true,
+                        ctx, null, null, null, minLevel, tierConcurrency);
+                created++;
+            } catch (IllegalArgumentException ignored) {
+                // 并发写入或同组合已存在，幂等跳过
+            }
+        }
+        return ResponseBuilder.redirect("/admin/models?message=" + urlEncode("已入库 " + created + " 个候选档位"));
+    }
+
+    /** W199：复制同名模型档位（调 AiModelService.duplicateTier，可在弹窗里改上下文/最低等级/档位并发）。 */
+    public Response duplicateModelTier(Request request) {
+        Long id = parseLong(request.input("id"));
+        if (id == null) {
+            return ResponseBuilder.error(400, "缺少 id");
+        }
+        Integer contextLength = parseIntOrNull(request.input("contextLength"));
+        Integer minLevel = parseIntOrNull(request.input("minLevel"));
+        Integer tierConcurrency = parseIntOrNull(request.input("tierConcurrency"));
+        if (request.input("contextLength") != null && (contextLength == null || contextLength <= 0)) {
+            return ResponseBuilder.error(400, "contextLength 必须是正整数");
+        }
+        try {
+            com.weacsoft.aiApiCenter.app.model.AiModel copy = aiModelService.duplicateTier(id, contextLength, minLevel);
+            if (copy == null) {
+                return ResponseBuilder.error(404, "源档位不存在");
+            }
+            if (tierConcurrency != null) {
+                copy.setTierConcurrency(tierConcurrency > 0 ? tierConcurrency : null);
+                copy.save();
+            }
+        } catch (IllegalArgumentException e) {
+            return ResponseBuilder.error(400, e.getMessage());
+        }
+        return ResponseBuilder.redirect("/admin/models?message=" + urlEncode("已复制档位"));
+    }
+
+    /** W199：应用示例档位（qwen4-35b-a3b 256K/512K/1M + A100/20582 与 RTX3090双卡/20514 并发示例，幂等不覆盖手工值）。 */
+    public Response applyExampleModelTiers(Request request) {
+        int created = 0;
+        // W199 模型启用基线：qwen3.8-27b / qwen3.8-27b-fast 需 enabled=1，权限由 min_level 控制
+        for (String baseline : java.util.List.of("qwen3.8-27b", "qwen3.8-27b-fast")) {
+            for (com.weacsoft.aiApiCenter.app.model.AiModel m : aiModelService.tiersByNameIgnoreCase(baseline)) {
+                if (!m.isEnabled()) {
+                    modelService.setEnabled(m.getId(), true);
+                }
+            }
+        }
+        String modelName = "qwen4-35b-a3b";
+        int[][] tiers = {{262144, 0}, {524288, 2}, {1048576, 5}};
+        java.util.List<com.weacsoft.aiApiCenter.app.model.AiModel> existing = aiModelService.tiersByNameIgnoreCase(modelName);
+        for (int[] t : tiers) {
+            int ctx = t[0];
+            int level = t[1];
+            boolean exists = false;
+            for (com.weacsoft.aiApiCenter.app.model.AiModel m : existing) {
+                Integer ec = m.getContextLength();
+                if (ec != null && ec.intValue() == ctx) {
+                    exists = true;
+                    break;
+                }
+            }
+            if (exists) {
+                continue;
+            }
+            try {
+                modelService.create(modelName, null, null, null, null, true,
+                        ctx, null, null, null, level, null);
+                created++;
+            } catch (IllegalArgumentException ignored) {
+                // 幂等
+            }
+        }
+        // 后端模型档位示例：A100 20582（1M→2 / 512K→4 / 256K→8），RTX3090双卡 20514（1M→1 / 512K→2 / 256K→8）
+        int[][] a100 = {{1048576, 2}, {524288, 4}, {262144, 8}};
+        int[][] r3090 = {{1048576, 1}, {524288, 2}, {262144, 8}};
+        BackendPool a = findBackendByHint("20582");
+        BackendPool r = findBackendByHint("20514");
+        created += applyExampleBackendTiers(a, modelName, a100);
+        created += applyExampleBackendTiers(r, modelName, r3090);
+        return ResponseBuilder.redirect("/admin/models?message=" + urlEncode("已补齐 " + created + " 档（不覆盖已有值）"));
+    }
+
+    private int applyExampleBackendTiers(BackendPool pool, String modelName, int[][] tierSpecs) {
+        if (pool == null || pool.getBackendId() == null) {
+            return 0;
+        }
+        java.util.List<BackendModelTier> existing = backendModelTierService.tiersOf(pool.getBackendId());
+        int added = 0;
+        for (int[] spec : tierSpecs) {
+            int ctx = spec[0];
+            int concurrency = spec[1];
+            boolean exists = false;
+            for (BackendModelTier t : existing) {
+                if (modelName.equalsIgnoreCase(t.getModelName())
+                        && t.getContextLength() != null && t.getContextLength().intValue() == ctx) {
+                    exists = true;
+                    break;
+                }
+            }
+            if (exists) {
+                continue;
+            }
+            backendModelTierService.saveTier(pool.getBackendId(), modelName, ctx, concurrency, 0, true);
+            added++;
+        }
+        return added;
+    }
+
+    private BackendPool findBackendByHint(String hint) {
+        for (BackendPool b : backendPoolService.list()) {
+            String id = b.getBackendId() == null ? "" : b.getBackendId().toLowerCase(java.util.Locale.ROOT);
+            String name = b.getName() == null ? "" : b.getName().toLowerCase(java.util.Locale.ROOT);
+            String url = b.getBaseUrl() == null ? "" : b.getBaseUrl().toLowerCase(java.util.Locale.ROOT);
+            if (id.contains(hint) || name.contains(hint) || url.contains(hint)) {
+                return b;
+            }
+            if ("20582".equals(hint) && (name.contains("a100") || id.contains("a100") || url.contains("20582"))) {
+                return b;
+            }
+            if ("20514".equals(hint) && (name.contains("3090") || id.contains("3090") || url.contains("20514"))) {
+                return b;
+            }
+        }
+        return null;
     }
 
     /** 新建模型（模型名唯一；价格可空=未定价）。 */

@@ -15,7 +15,7 @@
         <div>
             <h2 class="md-card-title">模型注册表</h2>
             <div class="md-hint" style="margin-top:4px">
-                以模型名为唯一键登记，承载计费单价（每百万 token）与调度开关。
+                以 (模型名, 上下文长度) 为唯一键登记多档位；承载计费单价（每百万 token）、权限等级与调度开关。
                 未定价模型照常转发、token 记 0 费用；已定价模型按
                 <span class="mono">prompt/1e6 × 输入单价 + completion/1e6 × 输出单价</span> 计费。
             </div>
@@ -32,10 +32,105 @@
                     自动创建全部探测模型
                 </button>
             </form>
-            <button type="button" class="md-btn md-btn--tonal" onclick="mdToggleDialog('createModelDialog')">＋ 添加模型</button>
+            <button type="button" class="md-btn md-btn--tonal" onclick="mdToggleDialog('createModelDialog')">＋ 新增档位</button>
         </div>
     </div>
 </div>
+
+{{-- W199：后端模型聚合候选（只读展示，勾选确认入库）+ 示例档位幂等应用 --}}
+<div class="md-card" style="margin-top:16px">
+    <div class="md-card-header">
+        <div>
+            <h2 class="md-card-title">聚合后端模型与示例档位</h2>
+            <div class="md-hint" style="margin-top:4px">
+                聚合候选来自各后端的模型清单与档位探测，仅展示、不自动写库；确认后按 (模型名, 上下文) 幂等入库。
+                示例档位补齐 qwen4-35b-a3b 256K/512K/1M 权限分级与 A100 / RTX3090 双卡并发示例，不覆盖已有手工值。
+            </div>
+        </div>
+        <form method="post" action="/admin/models/apply-example-tiers">
+            <button type="submit" class="md-btn md-btn--tonal">应用示例档位</button>
+        </form>
+    </div>
+</div>
+
+@if(!empty($aggregateCandidates))
+<div class="md-table-wrap" style="margin-top:16px">
+    <form method="post" action="/admin/models/aggregate-confirm">
+        <input type="hidden" name="candidateCount" value="{{ count($aggregateCandidates) }}">
+        <div class="md-card-header" style="padding:0 0 10px">
+            <div>
+                <h2 class="md-card-title">后端模型聚合候选</h2>
+                <div class="md-hint" style="margin-top:4px">勾选需要入库的候选，点「确认入库」；已存在的 (模型名, 上下文) 自动跳过。</div>
+            </div>
+            <button type="submit" class="md-btn">确认入库</button>
+        </div>
+        <table class="md-table">
+            <thead>
+            <tr>
+                <th style="width:44px">选择</th>
+                <th>模型名</th>
+                <th>上下文</th>
+                <th>档位并发</th>
+                <th>最低等级</th>
+                <th>来源后端</th>
+            </tr>
+            </thead>
+            <tbody>
+            @foreach($aggregateCandidates as $i => $c)
+            @php
+                $cModel = $c['modelName'] ?? ($c['model'] ?? ($c['name'] ?? ''));
+                $cCtx = $c['contextLength'] ?? ($c['context'] ?? '');
+                $cTier = $c['tierConcurrency'] ?? '';
+                $cMin = $c['minLevel'] ?? '';
+                $cBackends = $c['backends'] ?? ($c['backendIds'] ?? ($c['backendId'] ?? ''));
+            @endphp
+            <tr>
+                <td>
+                    <input type="checkbox" name="cand_{{ $i }}_selected" value="1">
+                    <input type="hidden" name="cand_{{ $i }}_model" value="{{ $cModel }}">
+                    <input type="hidden" name="cand_{{ $i }}_ctx" value="{{ $cCtx }}">
+                    <input type="hidden" name="cand_{{ $i }}_tiercon" value="{{ $cTier }}">
+                    <input type="hidden" name="cand_{{ $i }}_minlevel" value="{{ $cMin }}">
+                </td>
+                <td class="mono">{{ $cModel }}</td>
+                <td>{{ $cCtx }}</td>
+                <td>{{ $cTier !== '' && $cTier !== null ? $cTier : '不限' }}</td>
+                <td>{{ $cMin !== '' && $cMin !== null ? 'Lv' . $cMin : '不限' }}</td>
+                <td class="muted">{{ $cBackends }}</td>
+            </tr>
+            @endforeach
+            </tbody>
+        </table>
+    </form>
+</div>
+@endif
+
+{{-- W199：同名模型档位分组视图（按模型名列出全部上下文档位及其权限/并发） --}}
+@if(!empty($modelTiersByName))
+<div class="md-card" style="margin-top:16px">
+    <div class="md-card-header">
+        <div>
+            <h2 class="md-card-title">同名模型档位分组</h2>
+            <div class="md-hint" style="margin-top:4px">同一模型名下按上下文长度区分档位；/v1/models 按 Key 等级与上下文上限聚合为该 Key 可用的最大上下文。</div>
+        </div>
+    </div>
+    @foreach($modelTiersByName as $groupName => $groupTiers)
+    <div style="padding:8px 20px;border-top:1px solid var(--md-outline-variant)">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span class="mono" style="font-weight:600">{{ $groupName }}</span>
+            <span class="md-chip md-chip--neutral">{{ count($groupTiers) }} 档</span>
+            @foreach($groupTiers as $gt)
+            <span class="md-chip md-chip--primary" title="最低等级 {{ $gt->getMinLevel() ?: 0 }}；档位并发 {{ $gt->getTierConcurrency() ?: '不限' }}">
+                {{ isset($modelCtxLabels[$gt->getId()]) ? $modelCtxLabels[$gt->getId()] . ' token' : ($gt->getContextLength() ?: '不限') }}
+                · Lv{{ $gt->getMinLevel() ?: 0 }}
+                · {{ $gt->getTierConcurrency() ? $gt->getTierConcurrency() . ' 路' : '并发不限' }}
+            </span>
+            @endforeach
+        </div>
+    </div>
+    @endforeach
+</div>
+@endif
 
 <div class="md-table-wrap">
     <table class="md-table">
@@ -48,6 +143,7 @@
             <th>输入</th>
             <th>推理</th>
             <th>最低等级</th>
+            <th>档位并发</th>
             <th>7 天用量</th>
             <th>7 天费用</th>
             <th>状态</th>
@@ -56,7 +152,7 @@
         </thead>
         <tbody>
         @if(empty($models))
-        <tr><td colspan="11" style="text-align:center;padding:40px 0;color:var(--md-on-surface-variant)">
+        <tr><td colspan="12" style="text-align:center;padding:40px 0;color:var(--md-on-surface-variant)">
             暂无模型。点击「添加模型」注册第一个模型。
         </td></tr>
         @else
@@ -78,7 +174,7 @@
             </td>
             <td>
                 @if($m->getContextLength() != null)
-                <span class="mono">{{ $m->getContextLength() }}</span>
+                <span class="mono">{{ isset($modelCtxLabels[$m->getId()]) ? $modelCtxLabels[$m->getId()] . ' token' : $m->getContextLength() . ' token' }}</span>
                 @else
                 <span class="muted">—</span>
                 @endif
@@ -112,6 +208,13 @@
                 @endif
             </td>
             <td>
+                @if($m->getTierConcurrency() != null && $m->getTierConcurrency() > 0)
+                <span class="md-chip md-chip--primary">{{ $m->getTierConcurrency() }} 路</span>
+                @else
+                <span class="muted">不限</span>
+                @endif
+            </td>
+            <td>
                 @if($u != null)
                 <span class="mono">{{ sprintf('%.2f', $u->totalTokensM()) }} M token</span><br>
                 <span class="muted" style="font-size:11px">{{ $u->requests }} 次请求</span>
@@ -138,6 +241,10 @@
                 </form>
             </td>
             <td class="md-cell-actions">
+                <button type="button" class="md-btn md-btn--sm md-btn--tonal"
+                        onclick="mdOpenCreateTier({{ json_encode($m->getModelName()) }})">＋ 档位</button>
+                <button type="button" class="md-btn md-btn--sm md-btn--tonal"
+                        onclick="mdOpenDuplicateTier({{ $m->getId() }}, {{ json_encode($m->getModelName()) }}, {{ $m->getContextLength() !== null ? $m->getContextLength() : 'null' }}, {{ $m->getMinLevel() !== null ? $m->getMinLevel() : 'null' }})">复制档位</button>
                 <button type="button" class="md-btn md-btn--sm md-btn--tonal"
                         onclick="mdOpenEditModel({{ $m->getId() }}, {{ json_encode($m->getModelName()) }}, {{ json_encode($m->getDisplayName() ?: '') }}, {{ $m->getPromptPricePerM() !== null ? $m->getPromptPricePerM() : 'null' }}, {{ $m->getCompletionPricePerM() !== null ? $m->getCompletionPricePerM() : 'null' }}, {{ json_encode($m->resolvedCurrency()) }}, {{ $m->getContextLength() !== null ? $m->getContextLength() : 'null' }}, {{ $m->getMaxOutputTokens() !== null ? $m->getMaxOutputTokens() : 'null' }}, {{ json_encode($m->getInputTypes() ?: '') }}, {{ json_encode($m->getReasoningLevel() ?: '') }}, {{ $m->isEnabled() ? 'true' : 'false' }}, {{ $m->getMinLevel() !== null ? $m->getMinLevel() : 'null' }}, {{ $m->getTierConcurrency() !== null ? $m->getTierConcurrency() : 'null' }})">
                     编辑
@@ -470,8 +577,58 @@
     </div>
 </div>
 
+{{-- W199：复制同名模型档位对话框 --}}
+<div id="duplicateTierDialog" class="md-dialog-overlay">
+    <div class="md-dialog">
+        <h3 class="md-dialog-title">复制同名模型档位：<span id="dupTierName" class="mono"></span></h3>
+        <form method="post" action="/admin/models/tiers/duplicate">
+            <input type="hidden" name="id" id="dupTierId">
+            <div class="md-field--grid">
+                <div class="md-field">
+                    <label class="md-label">新上下文长度（token）*</label>
+                    <input type="number" name="contextLength" id="dupContextLength" class="md-input" min="1" required>
+                    <div class="md-hint">同模型名 + 同上下文长度不可重复；如 262144 / 524288 / 1048576</div>
+                </div>
+                <div class="md-field">
+                    <label class="md-label">最低等级</label>
+                    <input type="number" name="minLevel" id="dupMinLevel" class="md-input" min="0">
+                    <div class="md-hint">0=不限，越大要求越高</div>
+                </div>
+                <div class="md-field md-field--full">
+                    <label class="md-label">档位并发（路）</label>
+                    <input type="number" name="tierConcurrency" id="dupTierConcurrency" class="md-input" min="0" placeholder="留空=沿用原档位，0=不限">
+                </div>
+            </div>
+            <div class="md-dialog-actions">
+                <button type="button" class="md-btn md-btn--text" onclick="mdToggleDialog('duplicateTierDialog')">取消</button>
+                <button type="submit" class="md-btn">复制档位</button>
+            </div>
+        </form>
+    </div>
+</div>
+
 <script>
 (function () {
+    // W199：新增档位（预填模型名，复用「添加模型」对话框）
+    window.mdOpenCreateTier = function (modelName) {
+        var form = document.querySelector('#createModelDialog form');
+        form.reset();
+        form.querySelector('[name="modelName"]').value = modelName || '';
+        form.querySelector('[name="enabled"]').checked = true;
+        form.querySelector('[name="inputTypes"]').value = 'text';
+        mdToggleDialog('createModelDialog');
+    };
+
+    // W199：复制同名档位（弹窗可改上下文 / 最低等级 / 档位并发）
+    window.mdOpenDuplicateTier = function (id, modelName, contextLength, minLevel) {
+        document.getElementById('dupTierId').value = id;
+        document.getElementById('dupTierName').textContent = modelName;
+        document.getElementById('dupContextLength').value = contextLength !== null && contextLength !== undefined ? contextLength : '';
+        document.getElementById('dupMinLevel').value = minLevel !== null && minLevel !== undefined ? minLevel : 0;
+        document.getElementById('dupTierConcurrency').value = '';
+        mdToggleDialog('duplicateTierDialog');
+    };
+
     window.mdCreateSyncInputTypes = function (row) {
         var picked = [];
         row.querySelectorAll('input[type="checkbox"]').forEach(function (c) { if (c.checked) picked.push(c.value); });
@@ -645,6 +802,20 @@
         window.mdInitReasoningBlock(block);
         mdEditSyncHeader();
         mdToggleDialog('editModelDialog');
+    };
+
+    // 一键自动创建确认（仅模型管理页使用）：文案含「GPU 后端」等管理词，故定义在本页
+    // 而非公共布局，避免门户页渲染出这些词。onsubmit 返回 false 阻止默认提交，
+    // 用户点「确定」后才手动 submit 一次。
+    window.mdAutoCreateConfirm = function () {
+        mdConfirm('自动汇总所有 GPU 后端探测到的模型并批量注册（默认未定价、启用；已存在的跳过）。确定继续？', '一键自动创建')
+            .then(function (ok) {
+                if (ok) {
+                    var f = document.getElementById('autoCreateForm');
+                    if (f) { f.submit(); }
+                }
+            });
+        return false;
     };
 })();
 </script>

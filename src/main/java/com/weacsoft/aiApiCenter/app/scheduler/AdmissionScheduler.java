@@ -66,6 +66,9 @@ public class AdmissionScheduler {
      */
     private final com.weacsoft.aiApiCenter.app.service.ModelService modelService;
 
+    /** 后端模型档位服务（W199 后端档位并发与权限；可为 null：测试旧构造） */
+    private final com.weacsoft.aiApiCenter.app.service.BackendModelTierService backendModelTierService;
+
     /** 后端服务时长模型：排队时长估算与实测自校正（可为 null：测试直接构造旧签名时禁用估算） */
     private final BackendLatencyModel latencyModel;
 
@@ -88,6 +91,7 @@ public class AdmissionScheduler {
                               WeightedFairnessGate fairness,
                               BackendLatencyModel latencyModel,
                               com.weacsoft.aiApiCenter.app.service.ModelService modelService,
+                              com.weacsoft.aiApiCenter.app.service.BackendModelTierService backendModelTierService,
                               @org.springframework.beans.factory.annotation.Value(
                                       "${app.retry-after.max-seconds:600}") int maxRetryAfterSeconds) {
         this.state = state;
@@ -96,6 +100,7 @@ public class AdmissionScheduler {
         this.fairness = fairness;
         this.latencyModel = latencyModel;
         this.modelService = modelService;
+        this.backendModelTierService = backendModelTierService;
         this.maxRetryAfterSeconds = Math.max(MIN_RETRY_AFTER_SECONDS, maxRetryAfterSeconds);
     }
 
@@ -104,7 +109,19 @@ public class AdmissionScheduler {
                               SchedulerConfigCache configCache,
                               BackendPoolService backendPoolService,
                               WeightedFairnessGate fairness) {
-        this(state, configCache, backendPoolService, fairness, null, null, 120);
+        this(state, configCache, backendPoolService, fairness, null, null, null, 120);
+    }
+
+    /** 兼容旧 7 参注入（无后端档位服务） */
+    public AdmissionScheduler(AdmissionState state,
+                              SchedulerConfigCache configCache,
+                              BackendPoolService backendPoolService,
+                              WeightedFairnessGate fairness,
+                              BackendLatencyModel latencyModel,
+                              com.weacsoft.aiApiCenter.app.service.ModelService modelService,
+                              @org.springframework.beans.factory.annotation.Value(
+                                      "${app.retry-after.max-seconds:600}") int maxRetryAfterSeconds) {
+        this(state, configCache, backendPoolService, fairness, latencyModel, modelService, null, maxRetryAfterSeconds);
     }
 
     /**
@@ -171,6 +188,16 @@ public class AdmissionScheduler {
      */
     public Decision decide(String requestId, String sessionId, String keyHash,
                            int keyLevel, int estTokens, String model) {
+        return decide(requestId, sessionId, keyHash, keyLevel, estTokens, model, null);
+    }
+
+    /**
+     * 准入决策（W199 增加 Key 上下文上限）。
+     *
+     * @param maxContextLength Key 允许的最大上下文（null / <=0 = 不限）
+     */
+    public Decision decide(String requestId, String sessionId, String keyHash,
+                           int keyLevel, int estTokens, String model, Integer maxContextLength) {
         if (sessionId == null || sessionId.isBlank()) {
             return Decision.reject(0, "缺少 x-session-id");
         }
@@ -209,7 +236,7 @@ public class AdmissionScheduler {
             }
 
             // 2) 后端槽位（与匿名路径共用 pickBackendSlot，带模型过滤）
-            SlotPick pick = pickBackendSlot(keyLevel, model);
+            SlotPick pick = pickBackendSlot(keyLevel, model, maxContextLength);
             if (pick.full()) {
                 if (pick.levelBlocked() > 0) {
                     return Decision.reject(retryAfterSecondsFor(null, estTokens, model),
@@ -236,8 +263,9 @@ public class AdmissionScheduler {
             //    W176 上下文换并发：带命中档位的并发配额，该「后端+档位」在途数不得超过配额。
             //    占用计数必须用档位键（modelName@contextLength，与 syncTierConcurrency 的登记口径一致），
             //    否则同模型多档位共享一个计数器、各档配额形同虚设。
-            TierHit hit = tierHit(chosen, model, keyLevel);
-            if (!state.tryAcquire(requestId, sessionId, sessionLimit, chosen.getBackendId(), estTokens, hit.tierKey(), hit.quota())) {
+            TierHit hit = tierHit(chosen, model, keyLevel, maxContextLength);
+            if (!state.tryAcquire(requestId, sessionId, sessionLimit, chosen.getBackendId(), estTokens,
+                    hit.tierKey(), hit.quota(), hit.backendTierKey(), hit.backendTierQuota())) {
                 // 并发下刚检查完就被其他线程抢占。必须回滚上一步 fairness.allow() 的记账，
                 // 否则该 Key 消耗了额度却没有获得服务，长期比例低于其权重。
                 fairness.rollback(keyHash);
@@ -293,6 +321,12 @@ public class AdmissionScheduler {
      */
     public Decision decideAnonymous(String requestId, String keyHash, int keyLevel,
                                     int estTokens, String model) {
+        return decideAnonymous(requestId, keyHash, keyLevel, estTokens, model, null);
+    }
+
+    /** 匿名请求准入（W199 增加 Key 上下文上限） */
+    public Decision decideAnonymous(String requestId, String keyHash, int keyLevel,
+                                    int estTokens, String model, Integer maxContextLength) {
         if (keyHash == null || keyHash.isBlank()) {
             return Decision.reject(0, "缺少 API Key");
         }
@@ -315,7 +349,7 @@ public class AdmissionScheduler {
                 }
             }
 
-            SlotPick pick = pickBackendSlot(keyLevel, model);
+            SlotPick pick = pickBackendSlot(keyLevel, model, maxContextLength);
             if (pick.full()) {
                 if (pick.levelBlocked() > 0) {
                     return Decision.reject(0, "该 Key 等级不足以使用当前空闲后端");
@@ -331,8 +365,9 @@ public class AdmissionScheduler {
             // sessionId 传 null：只占后端槽位，不登记会话（tryAcquire 对 null 会话跳过会话名额）。
             // W176 上下文换并发：带命中档位的并发配额限「后端+档位」在途数。
             // 占用计数键与 syncTierConcurrency 登记口径一致（档位键），见 decide 第 5 步说明。
-            TierHit hit = tierHit(chosen, model, keyLevel);
-            if (!state.tryAcquire(requestId, null, 0, chosen.getBackendId(), estTokens, hit.tierKey(), hit.quota())) {
+            TierHit hit = tierHit(chosen, model, keyLevel, maxContextLength);
+            if (!state.tryAcquire(requestId, null, 0, chosen.getBackendId(), estTokens,
+                    hit.tierKey(), hit.quota(), hit.backendTierKey(), hit.backendTierQuota())) {
                 return Decision.reject(0, "槽位竞争失败");
             }
             // 与 decide 第 6 步一致：登记预测服务时长，供释放时与实测对照驱动自校正。
@@ -357,6 +392,11 @@ public class AdmissionScheduler {
      * @return 可用后端列表（可能为空）与「因等级门槛被挡」的数量
      */
     private SlotPick pickBackendSlot(int keyLevel, String model) {
+        return pickBackendSlot(keyLevel, model, null);
+    }
+
+    /** 带 Key 上下文上限的后端筛选（W199：三层等级过滤都生效） */
+    private SlotPick pickBackendSlot(int keyLevel, String model, Integer maxContextLength) {
         List<BackendPool> available = new ArrayList<>();
         int levelBlocked = 0;
         for (BackendPool backend : backendPoolService.schedulable()) {
@@ -369,6 +409,20 @@ public class AdmissionScheduler {
             if (!backend.allowsLevel(keyLevel)) {
                 levelBlocked++;
                 continue;
+            }
+            // 第二层等级过滤：backend_model_tiers.min_level 与 Key 上下文上限
+            if (model != null && !model.isBlank() && backendModelTierService != null) {
+                List<com.weacsoft.aiApiCenter.app.model.BackendModelTier> tiers =
+                        backendModelTierService.tiersOf(backend.getBackendId());
+                boolean hasTierForModel = tiers.stream().anyMatch(t -> model.equalsIgnoreCase(t.getModelName()));
+                if (hasTierForModel) {
+                    com.weacsoft.aiApiCenter.app.model.BackendModelTier eligible =
+                            backendModelTierService.selectTier(backend.getBackendId(), model, keyLevel, maxContextLength);
+                    if (eligible == null) {
+                        levelBlocked++;
+                        continue;
+                    }
+                }
             }
             available.add(backend);
         }
@@ -448,6 +502,7 @@ public class AdmissionScheduler {
             }
         }
         syncTierConcurrency();
+        syncBackendTierConcurrency();
     }
 
     /**
@@ -501,33 +556,82 @@ public class AdmissionScheduler {
      * 按档位键查询恒为 0）。未登记配额或无档位时 quota=0（不受限，回退后端总容量）。
      */
     private TierHit tierHit(BackendPool chosen, String model, int keyLevel) {
+        return tierHit(chosen, model, keyLevel, null);
+    }
+
+    /**
+     * W199 命中档位计算：同时给出 W176 全局档位配额与 backend_model_tiers 后端档位配额。
+     * 有效并发由 {@link AdmissionState#tryAcquire} 逐项取小（空值视为不限）。
+     */
+    private TierHit tierHit(BackendPool chosen, String model, int keyLevel, Integer maxContextLength) {
         if (modelService == null || chosen == null || model == null || model.isBlank()) {
-            return new TierHit(null, 0);
+            return backendTierHit(chosen, model, keyLevel, maxContextLength, null, 0);
         }
         try {
-            com.weacsoft.aiApiCenter.app.model.AiModel tier = modelService.selectTier(model, keyLevel);
+            com.weacsoft.aiApiCenter.app.model.AiModel tier =
+                    modelService.selectTier(model, keyLevel, maxContextLength);
             if (tier == null) {
-                return new TierHit(null, 0);
+                return backendTierHit(chosen, model, keyLevel, maxContextLength, null, 0);
             }
             Integer quota = tier.getTierConcurrency();
             if (quota == null || quota <= 0) {
-                return new TierHit(null, 0);
+                return backendTierHit(chosen, model, keyLevel, maxContextLength, null, 0);
             }
             // 配额必须已登记进 state 才生效（与 syncTierConcurrency 的键口径一致），
             // 避免「登记还没发生」时误判档位满。
             String tierKey = model.trim() + "@" + tier.getContextLength();
             if (state.tierConcurrencyOf(chosen.getBackendId(), tierKey) <= 0) {
-                return new TierHit(null, 0);
+                return backendTierHit(chosen, model, keyLevel, maxContextLength, null, 0);
             }
-            return new TierHit(tierKey, quota);
+            return backendTierHit(chosen, model, keyLevel, maxContextLength, tierKey, quota);
         } catch (Exception e) {
             log.debug("[scheduler] 档位并发配额查询失败（忽略，回退不限）: {}", e.getMessage());
-            return new TierHit(null, 0);
+            return backendTierHit(chosen, model, keyLevel, maxContextLength, null, 0);
+        }
+    }
+
+    private TierHit backendTierHit(BackendPool chosen, String model, int keyLevel,
+                                   Integer maxContextLength, String tierKey, int quota) {
+        if (backendModelTierService == null || chosen == null || model == null || model.isBlank()) {
+            return new TierHit(tierKey, quota, null, 0);
+        }
+        try {
+            com.weacsoft.aiApiCenter.app.model.BackendModelTier bt =
+                    backendModelTierService.selectTier(chosen.getBackendId(), model, keyLevel, maxContextLength);
+            if (bt == null || bt.getTierConcurrency() == null || bt.getTierConcurrency() <= 0) {
+                return new TierHit(tierKey, quota, null, 0);
+            }
+            String key = AdmissionState.normalizeTierKey(chosen.getBackendId() + "@"
+                    + model.trim() + "@" + bt.getContextLength());
+            return new TierHit(tierKey, quota, key, bt.getTierConcurrency());
+        } catch (Exception e) {
+            log.debug("[scheduler] 后端档位并发查询失败（忽略，回退不限）: {}", e.getMessage());
+            return new TierHit(tierKey, quota, null, 0);
+        }
+    }
+
+    /** 把 backend_model_tiers.tier_concurrency 登记进准入状态 */
+    private void syncBackendTierConcurrency() {
+        if (backendModelTierService == null) {
+            return;
+        }
+        try {
+            for (com.weacsoft.aiApiCenter.app.model.BackendModelTier tier : backendModelTierService.all()) {
+                if (!tier.isEnabled() || tier.getBackendId() == null || tier.getModelName() == null) {
+                    continue;
+                }
+                String key = AdmissionState.normalizeTierKey(tier.getBackendId() + "@"
+                        + tier.getModelName() + "@" + tier.getContextLength());
+                state.setBackendTierConcurrency(key,
+                        tier.getTierConcurrency() == null ? 0 : tier.getTierConcurrency());
+            }
+        } catch (Exception e) {
+            log.debug("[scheduler] 同步后端档位并发失败（忽略）: {}", e.getMessage());
         }
     }
 
     /** 档位命中结果：档位键（{@code modelName@contextLength}，null=不受档位限）与该档位并发配额（0=不限） */
-    private record TierHit(String tierKey, int quota) {
+    private record TierHit(String tierKey, int quota, String backendTierKey, int backendTierQuota) {
     }
 
     /**

@@ -190,6 +190,70 @@
             @endforeach
         </div>
         @endif
+        {{-- W199：模型档位与并发（backend_model_tiers），与后端连接面板分离 --}}
+        @php($tiers = $backendTiers[$backend->getId()] ?? [])
+        <div class="provider-section-title" style="margin-top:16px">
+            模型档位与并发 <span class="md-chip md-chip--neutral">{{ count($tiers) }}</span>
+            <span style="flex:1"></span>
+            <button type="button" class="md-btn md-btn--sm" onclick="mdOpenTierDialog({{ json_encode($backend->getBackendId()) }})">＋ 新增档位</button>
+        </div>
+        <div class="md-hint" style="padding:2px 0 8px">同一模型名可按不同上下文长度分别限制并发；最低 Key 等级与后端基础配置独立生效。</div>
+        @if(empty($tiers))
+        <div class="md-hint" style="padding:6px 0 10px">尚未配置档位（留空则回退后端总容量）。</div>
+        @else
+        <div class="md-table-wrap" style="box-shadow:none;margin-bottom:0">
+            <table class="md-table">
+                <thead>
+                <tr>
+                    <th>模型名</th>
+                    <th>上下文</th>
+                    <th>档位并发</th>
+                    <th>最低等级</th>
+                    <th>启用</th>
+                    <th style="text-align:right">操作</th>
+                </tr>
+                </thead>
+                <tbody>
+                @foreach($tiers as $t)
+                <tr>
+                    <td class="mono">{{ $t->getModelName() }}</td>
+                    <td>
+                        @if(isset($backendTierCtxLabels[$t->getId()]))
+                        {{ $backendTierCtxLabels[$t->getId()] }} token
+                        @else
+                        {{ $t->getContextLength() }} token
+                        @endif
+                    </td>
+                    <td>{{ $t->getTierConcurrency() != null ? $t->getTierConcurrency() : '不限' }}</td>
+                    <td>Lv{{ $t->getMinLevel() }}</td>
+                    <td>
+                        @if($t->getEnabled())
+                        <span class="md-chip md-chip--ok">启用</span>
+                        @else
+                        <span class="md-chip md-chip--neutral">停用</span>
+                        @endif
+                    </td>
+                    <td>
+                        <div class="md-cell-actions">
+                            <button type="button" class="md-icon-btn md-icon-btn--sm" title="编辑档位" aria-label="编辑档位"
+                                    onclick="mdOpenTierDialog({{ json_encode($backend->getBackendId()) }}, {{ $t->getId() }}, {{ json_encode($t->getModelName()) }}, {{ $t->getContextLength() }}, '{{ $t->getTierConcurrency() != null ? $t->getTierConcurrency() : '' }}', {{ $t->getMinLevel() }}, '{{ $t->getEnabled() ? '1' : '0' }}')">
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
+                            </button>
+                            <form method="post" action="/admin/backends/tiers/delete" id="delTierForm-{{ $t->getId() }}">
+                                <input type="hidden" name="id" value="{{ $t->getId() }}">
+                                <button type="button" class="md-icon-btn md-icon-btn--sm md-icon-btn--danger" title="删除档位" aria-label="删除档位"
+                                        onclick="mdConfirm('删除该档位？确定继续？').then(function (ok) { if (ok) document.getElementById('delTierForm-{{ $t->getId() }}').submit(); })">
+                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
+                                </button>
+                            </form>
+                        </div>
+                    </td>
+                </tr>
+                @endforeach
+                </tbody>
+            </table>
+        </div>
+        @endif
     </div>
     <div class="provider-footer">
         <form method="post" action="/admin/backends/delete" id="delBackendForm-{{ $backend->getId() }}">
@@ -523,6 +587,51 @@
     </div>
 </div>
 
+{{-- W199：新增 / 编辑「模型档位与并发」共享弹窗 --}}
+<div class="md-dialog-overlay" id="backendTierDialog">
+    <div class="md-dialog" role="dialog" aria-modal="true">
+        <div class="md-dialog-title" id="backendTierDialogTitle">新增模型档位</div>
+        <form method="post" action="/admin/backends/tiers/save">
+            <input type="hidden" name="backendId" id="btBackendId">
+            <div class="md-dialog-body" style="margin-bottom:0">
+                <div class="md-field--grid">
+                    <div class="md-field">
+                        <label for="btModelName">模型名</label>
+                        <input class="md-input" type="text" id="btModelName" name="modelName" required>
+                        <div class="md-hint">按 (后端, 模型名, 上下文) 唯一定位档位</div>
+                    </div>
+                    <div class="md-field">
+                        <label for="btContextLength">上下文长度（token）</label>
+                        <input class="md-input" type="number" id="btContextLength" name="contextLength" min="1" required>
+                        <div class="md-hint">例如 262144 / 524288 / 1048576</div>
+                    </div>
+                    <div class="md-field">
+                        <label for="btTierConcurrency">档位并发（路）</label>
+                        <input class="md-input" type="number" id="btTierConcurrency" name="tierConcurrency" min="1" placeholder="留空=不限">
+                        <div class="md-hint">留空回退后端总容量；与全局档位并发取最小</div>
+                    </div>
+                    <div class="md-field">
+                        <label for="btMinLevel">最低 Key 等级</label>
+                        <input class="md-input" type="number" id="btMinLevel" name="minLevel" value="0" min="0">
+                        <div class="md-hint">key.level ≥ 该值才可用此档位</div>
+                    </div>
+                    <div class="md-field md-field--full">
+                        <label for="btEnabled">启用</label>
+                        <select class="md-select" id="btEnabled" name="enabled">
+                            <option value="1">启用</option>
+                            <option value="0">停用</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+            <div class="md-dialog-actions">
+                <button type="button" class="md-btn md-btn--text" onclick="mdToggleDialog('backendTierDialog')">取消</button>
+                <button type="submit" class="md-btn">保存档位</button>
+            </div>
+        </form>
+    </div>
+</div>
+
 <script>
 (function () {
     // 「获取模型列表」弹窗状态：当前后端 id + 探测到的模型名 + 既有清单（标注「已在列表」）
@@ -789,6 +898,24 @@
             if (j && j.success) { mdToast(j.message || '模型已移除'); location.reload(); }
             else { mdToast('移除失败：' + ((j && j.message) || '未知错误')); }
         }).catch(function (err) { mdToast('移除失败：' + err); });
+    };
+
+    // W199：新增 / 编辑后端「模型档位与并发」弹窗
+    window.mdOpenTierDialog = function (backendId, tierId, modelName, contextLength, tierConcurrency, minLevel, enabled) {
+        var editing = (tierId !== undefined && tierId !== null);
+        document.getElementById('backendTierDialogTitle').textContent = editing ? '编辑模型档位' : '新增模型档位';
+        document.getElementById('btBackendId').value = backendId;
+        var m = document.getElementById('btModelName');
+        var c = document.getElementById('btContextLength');
+        m.value = modelName || '';
+        c.value = contextLength || '';
+        // 编辑时 (模型名, 上下文) 是唯一键，保持只读，避免 upsert 产生孤儿行
+        m.readOnly = editing;
+        c.readOnly = editing;
+        document.getElementById('btTierConcurrency').value = tierConcurrency !== undefined && tierConcurrency !== null ? tierConcurrency : '';
+        document.getElementById('btMinLevel').value = minLevel !== undefined && minLevel !== null ? minLevel : 0;
+        document.getElementById('btEnabled').value = enabled === '0' ? '0' : '1';
+        mdToggleDialog('backendTierDialog');
     };
 
 })();
