@@ -466,19 +466,20 @@ class OpenAiGatewayEndToEndTest {
     }
 
     @Test
-    @DisplayName("非法 JSON：vendor RequestFactory 前置解析失败返回 500（非 200 兜底，本仓库 Controller 无法拦截）")
+    @DisplayName("非法 JSON：GatewayBodyValidationFilter 前置拦截返回 400 invalid_request_error（不再 500）")
     void malformedJsonReturns400() throws Exception {
-        // vendor 的 RequestFactory.handleJsonRequest 在进入 Controller 前就把 body
-        // 解析为 Map，非法 JSON 抛 JsonCodecException → 路由层 500。这是 vendor 既有
-        // 行为，非本仓库 validateChatRequest 职责；关键点是不再透传给后端拿 200 兜底。
-        assertInvalidRequest("not-a-json", 500);
+        // W200 D1：jaravel vendor 的 RequestFactory.handleJsonRequest 会在进 Controller 前
+        // 把 body 解析为 Map，非法 JSON 抛异常变 500。GatewayBodyValidationFilter
+        // （HIGHEST_PRECEDENCE+1）在请求进框架前读完 body，非法 JSON / 非对象直接
+        // 400 invalid_request_error，Controller 的 validateChatRequest 根本来不及执行。
+        assertInvalidRequest("not-a-json", 400);
     }
 
     @Test
-    @DisplayName("顶层非对象 JSON：vendor 前置解析失败返回 500（非 200 兜底）")
+    @DisplayName("顶层非对象 JSON：GatewayBodyValidationFilter 前置拦截返回 400（不再 500）")
     void nonObjectBodyReturns400() throws Exception {
-        // 同上：[] 被 vendor parseToMap 当作 Map 反序列化失败 → 500。
-        assertInvalidRequest("[]", 500);
+        // 同上：[] 不是 JSON 对象，过滤器直接 400，不再透传 vendor 解析的 500。
+        assertInvalidRequest("[]", 400);
     }
 
     @Test

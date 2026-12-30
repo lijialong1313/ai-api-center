@@ -445,8 +445,15 @@ public class AdminController {
 
     /**
      * 新建后端。数值字段非法按 400 拒绝（与 updateApiKey 一致，不静默回退）。
+     * <p>
+     * W200 D2：baseUrl 缺失按 400 拒绝——缺地址的后端无法健康探测，此前直接入库会在
+     * 后续探测/调度时抛 500，改为创建入口即拦截。
      */
     public Response createBackend(Request request) {
+        String baseUrl = request.input("baseUrl");
+        if (baseUrl == null || baseUrl.isBlank()) {
+            return ResponseBuilder.error(400, "缺少 baseUrl（后端地址）");
+        }
         Integer capacity = parseIntOrNull(request.input("capacity"));
         if (request.input("capacity") != null && capacity == null) {
             return ResponseBuilder.error(400, "capacity 必须是整数");

@@ -129,7 +129,6 @@ class W199TierAdminUiTest {
                         .param("tierConcurrency", "8")
                         .param("minLevel", "1")
                         .param("enabled", "1"))
-                .andDo(org.springframework.test.web.servlet.result.MockMvcResultHandlers.print())
                 .andExpect(status().is3xxRedirection());
 
         List<BackendModelTier> tiers = backendModelTierService.tiersOf(backendId);
@@ -227,7 +226,6 @@ class W199TierAdminUiTest {
         assertThat(keysHtml).contains("上下文上限").contains("仅管理端可配置");
 
         String portalHtml = mockMvc.perform(get("/portal"))
-                .andDo(org.springframework.test.web.servlet.result.MockMvcResultHandlers.print())
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         assertThat(portalHtml).contains("可用模型与上下文");
         for (String forbidden : List.of("后端", "并发", "档位", "min_level", "等级", "地址", "配额", "限速")) {
