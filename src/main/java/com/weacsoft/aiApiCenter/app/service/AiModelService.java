@@ -89,12 +89,16 @@ public class AiModelService {
     /**
      * 从各后端模型清单与 backend_model_tiers 汇总候选档位（只读，绝不写库）。
      * 已存在于 ai_models 的 (model_name, context_length) 组合自动排除。
+     * W216 P2-4：只汇总 {@code enabled} 后端；后端模型清单里的纯模型名（无档位上下文）
+     * 补默认上下文（ai_models 已登记档位的最大上下文，退而求其次用后端自身 context_length），
+     * 不再因 ctx 为 null 被整体丢弃。
      * 返回 Map 列表，键：modelName / contextLength / tierConcurrency / minLevel / backends。
      */
     public List<Map<String, Object>> aggregateFromBackends() {
         Map<String, Map<String, Object>> byKey = new LinkedHashMap<>();
         for (BackendPool pool : backendPoolService.list()) {
-            if (pool == null || pool.getBackendId() == null) {
+            if (pool == null || pool.getBackendId() == null
+                    || !Boolean.TRUE.equals(pool.getEnabled())) {
                 continue;
             }
             String backendId = pool.getBackendId();
@@ -102,7 +106,9 @@ public class AiModelService {
                 if (name == null || name.isBlank()) {
                     continue;
                 }
-                addCandidate(byKey, name.toLowerCase(Locale.ROOT), null, null, 0, backendId);
+                // 纯模型名（后端清单里的裸名）：补默认上下文，避免被 ctx==null 过滤丢弃
+                addCandidate(byKey, name.toLowerCase(Locale.ROOT),
+                        defaultContextFor(name, pool.getContextLength()), null, 0, backendId);
             }
             for (BackendModelTier tier : backendModelTierService.tiersOf(backendId)) {
                 if (!Boolean.FALSE.equals(tier.getEnabled())) {
@@ -142,6 +148,24 @@ public class AiModelService {
             return Integer.compare((Integer) b.get("contextLength"), (Integer) a.get("contextLength"));
         });
         return result;
+    }
+
+    /**
+     * W216 P2-4：为后端清单里的纯模型名推默认上下文——优先取 ai_models 已登记同名档位的
+     * 最大上下文，其次取后端自身 context_length，都没有则返回 null（仍会被 ctx 过滤丢弃）。
+     */
+    private Integer defaultContextFor(String modelName, Integer poolContext) {
+        int maxRegistered = 0;
+        for (AiModel m : modelService.tiersByNameIgnoreCase(modelName)) {
+            Integer ctx = m.getContextLength();
+            if (ctx != null && ctx > maxRegistered) {
+                maxRegistered = ctx;
+            }
+        }
+        if (maxRegistered > 0) {
+            return maxRegistered;
+        }
+        return poolContext != null && poolContext > 0 ? poolContext : null;
     }
 
     private static void addCandidate(Map<String, Map<String, Object>> byKey, String modelName,

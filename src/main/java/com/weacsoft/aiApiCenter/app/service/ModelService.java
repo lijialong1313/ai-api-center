@@ -5,13 +5,10 @@ import com.weacsoft.aiApiCenter.app.model.BackendPool;
 import com.weacsoft.jaravel.vendor.database.TimestampFill;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -29,10 +26,6 @@ import java.util.Map;
 public class ModelService {
 
     private static final Logger log = LoggerFactory.getLogger(ModelService.class);
-
-    /** W199 聚合后端模型候选用（可选注入，离线单测时可为 null） */
-    @Autowired(required = false)
-    private BackendPoolService backendPoolService;
 
     /** 全部模型（按名升序，管理列表用） */
     public List<AiModel> list() {
@@ -184,66 +177,9 @@ public class ModelService {
         return copy;
     }
 
-    /**
-     * 聚合后端模型候选（W199：只读探测，不写库）。
-     * <p>
-     * 逐后端探测 {@code /v1/models}（失败则退化为该后端已保存的 models_json），
-     * 按小写模型名汇总去重，给出上下文长度与承载后端列表、以及当前注册档位数。
-     */
-    public List<Map<String, Object>> aggregateFromBackends() {
-        Map<String, Map<String, Object>> merged = new LinkedHashMap<>();
-        List<BackendPool> pools = BackendPool.all();
-        for (BackendPool pool : pools) {
-            if (pool == null || pool.getBackendId() == null || pool.getBackendId().isBlank()) {
-                continue;
-            }
-            List<String> names = new ArrayList<>();
-            Integer ctx = null;
-            if (backendPoolService != null) {
-                BackendPoolService.DiscoveryResult r = backendPoolService.fetchModelsForPreview(pool);
-                if (r.ok() && r.names() != null) {
-                    names = new ArrayList<>(r.names());
-                    ctx = r.contextLength();
-                }
-            }
-            if (names.isEmpty()) {
-                names = new ArrayList<>(ModelNameList.parse(pool.getModelsJson()));
-                if (ctx == null) {
-                    ctx = pool.getContextLength();
-                }
-            }
-            final Integer backendCtx = ctx;
-            for (String raw : names) {
-                if (raw == null || raw.isBlank()) {
-                    continue;
-                }
-                String name = raw.trim();
-                String norm = name.toLowerCase(Locale.ROOT);
-                Map<String, Object> entry = merged.computeIfAbsent(norm, k -> {
-                    Map<String, Object> m = new LinkedHashMap<>();
-                    m.put("modelName", name);
-                    m.put("contextLength", backendCtx);
-                    m.put("backends", new ArrayList<String>());
-                    return m;
-                });
-                @SuppressWarnings("unchecked")
-                List<String> sources = (List<String>) entry.get("backends");
-                sources.add(pool.getBackendId());
-                if (ctx != null && ctx > 0) {
-                    Integer prev = (Integer) entry.get("contextLength");
-                    if (prev == null || ctx > prev) {
-                        entry.put("contextLength", ctx);
-                    }
-                }
-            }
-        }
-        List<Map<String, Object>> result = new ArrayList<>(merged.values());
-        for (Map<String, Object> entry : result) {
-            String name = (String) entry.get("modelName");
-            entry.put("registeredTiers", tiersByNameIgnoreCase(name).size());
-        }
-        return result;
-    }
+    // W216 P3-5：删除死代码 aggregateFromBackends()——全仓无任何调用方（管理端
+    // /admin/models 用的是 AiModelService.aggregateFromBackends()），探测 /v1/models
+    // 的活由 BackendPoolService.fetchModelsForPreview / discoverForAdmin 承担。
 
     /**
      * (model_name, context_length) 组合唯一校验（W175 同模型多上下文档位）。

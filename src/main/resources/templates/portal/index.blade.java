@@ -135,8 +135,16 @@
 {{-- ============ ③ 我的 API Key（已批准才有） ============ --}}
 <div class="md-card">
     <div class="md-card-header">
-        <div>
-            <h2 class="md-card-title">我的 API Key（{{ $keyTotal }}）</h2>
+@*
+ * W216 P3-11 取舍说明：门户页把 API Key 明文（data-full）直接输出进 HTML 是<b>既有设计</b>——
+ * 用户需要「一键复制完整 Key」，而服务端只存 key_hash（ApiKey.getKeyHash），无法事后还原明文，
+ * 因此明文必须在分配时给到用户。这里的折中是：页面默认只显示 maskedKeyValue()（打码），
+ * 明文藏在 data-full 属性里、靠前端「复制」按钮取用，不在正文直接展开。
+ * 真正的防护靠：① 门户页要求登录（me），Key 只属于本人；② Key 明文不进服务端日志。
+ * 若后续要更严格，可改为「分配时一次性展示明文」或「按需重新签发」，但那会改变现有交互。
+*@
+    <div>
+        <h2 class="md-card-title">我的 API Key（{{ $keyTotal }}）</h2>
             <div class="md-hint" style="margin-top:4px">申请批准后管理员会为你分配专属 Key。客户端把 baseURL 指向本服务，带上这个 Key 即可调用。</div>
         </div>
     </div>

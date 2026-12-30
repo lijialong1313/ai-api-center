@@ -176,7 +176,7 @@ public class AdmissionState {
         // 2.5) 档位并发名额（W176）：登记了配额的「后端+档位」组合，在途数不得超过该配额。
         //      未登记配额的档位不受限（tierKey=null），保持原有行为。
         final String tierKey = (modelKey == null || modelKey.isBlank() || tierConcurrency <= 0)
-                ? null : backendId + "\u0000" + modelKey.trim();
+                ? null : backendId + "\u0000" + normalizeTierKey(modelKey);
         if (tierKey != null) {
             final boolean[] tierAcquired = {false};
             tierInflight.compute(tierKey, (key, current) -> {
@@ -349,6 +349,16 @@ public class AdmissionState {
     public void removeBackend(String backendId) {
         backendCapacity.remove(backendId);
         backendInflight.remove(backendId);
+        // W216 P2-3：删除后端时同步清掉该后端名下的档位并发配额与在途计数，
+        // 否则残留的档位名额会占住配额，导致同名后端重建后档位并发形同虚设。
+        // tierConcurrency / tierInflight 键为 backendId + "\u0000" + modelKey（后端侧不归一）；
+        // backendTierConcurrency / backendTierInflight 键为全小写归一的 backendId@model@ctx。
+        String w176Prefix = backendId + "\u0000";
+        tierConcurrency.keySet().removeIf(k -> k.startsWith(w176Prefix));
+        tierInflight.keySet().removeIf(k -> k.startsWith(w176Prefix));
+        String w199Prefix = normalizeTierKey(backendId) + "@";
+        backendTierConcurrency.keySet().removeIf(k -> k.startsWith(w199Prefix));
+        backendTierInflight.keySet().removeIf(k -> k.startsWith(w199Prefix));
     }
 
     /** 后端容量（未配置视为 0，即不参与调度） */
@@ -371,7 +381,8 @@ public class AdmissionState {
         if (backendId == null || modelKey == null || modelKey.isBlank()) {
             return;
         }
-        String tierKey = backendId + "\u0000" + modelKey.trim();
+        // W216 P2-2：modelKey 小写归一，与 syncTierConcurrency / tierHit 的登记口径一致
+        String tierKey = backendId + "\u0000" + normalizeTierKey(modelKey);
         if (concurrency <= 0) {
             tierConcurrency.remove(tierKey);
         } else {
@@ -420,7 +431,8 @@ public class AdmissionState {
         if (backendId == null || modelKey == null || modelKey.isBlank()) {
             return 0;
         }
-        Integer c = tierConcurrency.get(backendId + "\u0000" + modelKey.trim());
+        // W216 P2-2：与 setTierConcurrency 登记口径一致，小写归一后查询
+        Integer c = tierConcurrency.get(backendId + "\u0000" + normalizeTierKey(modelKey));
         return c == null ? 0 : c;
     }
 
@@ -429,7 +441,8 @@ public class AdmissionState {
         if (backendId == null || modelKey == null || modelKey.isBlank()) {
             return 0;
         }
-        Integer used = tierInflight.get(backendId + "\u0000" + modelKey.trim());
+        // W216 P2-2：与 setTierConcurrency 登记口径一致，小写归一后查询
+        Integer used = tierInflight.get(backendId + "\u0000" + normalizeTierKey(modelKey));
         return used == null ? 0 : used;
     }
 

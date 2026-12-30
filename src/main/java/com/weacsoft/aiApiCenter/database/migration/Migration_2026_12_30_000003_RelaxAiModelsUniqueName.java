@@ -63,6 +63,9 @@ public class Migration_2026_12_30_000003_RelaxAiModelsUniqueName implements Migr
                         "CREATE UNIQUE INDEX IF NOT EXISTS " + quote(NEW_INDEX)
                                 + " ON " + quote(TABLE) + " (model_name, context_length)");
             }
+            // W216 P3-7：建复合唯一索引前先盘点重复 (model_name, context_length) 组合，
+            // 若有重复提前 warn，避免 createCompositeUniqueQuiet 静默吞掉「重复导致建索引失败」。
+            warnIfDuplicateTiers(conn);
         } catch (SQLException e) {
             throw new RuntimeException("W199 放宽 ai_models 唯一约束失败", e);
         }
@@ -251,6 +254,30 @@ public class Migration_2026_12_30_000003_RelaxAiModelsUniqueName implements Migr
             st.execute(sql);
         } catch (SQLException e) {
             log.debug("[w199] 删除旧唯一索引跳过（不存在或已处理）: {} / {}", sql, e.getMessage());
+        }
+    }
+
+    /**
+     * W216 P3-7：统计 ai_models 里重复的 (model_name, context_length) 组合并告警。
+     * 复合唯一索引建不起来通常就是历史数据里有重复档位；这里把「哪些组合重复、各多少条」
+     * 明确打出来，便于人工清理，而不是被 createCompositeUniqueQuiet 的 catch 静默吞掉。
+     */
+    private void warnIfDuplicateTiers(Connection conn) {
+        try (Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("SELECT model_name, context_length, COUNT(*) AS n FROM "
+                     + quote(TABLE) + " GROUP BY model_name, context_length HAVING COUNT(*) > 1"
+                     + " ORDER BY n DESC, model_name")) {
+            List<String> dupes = new ArrayList<>();
+            while (rs.next()) {
+                dupes.add(rs.getString("model_name") + "@" + rs.getString("context_length")
+                        + " x" + rs.getInt("n"));
+            }
+            if (!dupes.isEmpty()) {
+                log.warn("[w199] ai_models 存在重复 (model_name, context_length) 档位，"
+                        + "复合唯一索引可能无法建立，请人工清理: {}", String.join("; ", dupes));
+            }
+        } catch (SQLException e) {
+            log.debug("[w199] 重复档位盘点跳过: {}", e.getMessage());
         }
     }
 

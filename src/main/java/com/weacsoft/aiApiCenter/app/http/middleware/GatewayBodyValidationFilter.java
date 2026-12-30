@@ -14,6 +14,7 @@ import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
+import java.io.ByteArrayOutputStream;
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -36,6 +37,8 @@ public class GatewayBodyValidationFilter extends OncePerRequestFilter {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String CHAT_COMPLETIONS_PATH = "/v1/chat/completions";
+    /** W216 P3-10：网关请求体读取上限（字节）。超限直接 413，防止恶意超大 body 打爆内存。 */
+    private static final int MAX_BODY_BYTES = 8 * 1024 * 1024;
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
@@ -52,7 +55,30 @@ public class GatewayBodyValidationFilter extends OncePerRequestFilter {
             return;
         }
 
-        byte[] body = request.getInputStream().readAllBytes();
+        // W216 P3-10：readAllBytes 无上限——恶意超大 body 会一次性读进堆内存。
+        // 改为限长读取：累计超过 MAX_BODY_BYTES 即停，返回 413 拒绝。
+        byte[] body;
+        boolean oversize = false;
+        try (var in = request.getInputStream()) {
+            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            byte[] chunk = new byte[8192];
+            int n;
+            while ((n = in.read(chunk)) != -1) {
+                if (buf.size() + n > MAX_BODY_BYTES) {
+                    oversize = true;
+                    break;
+                }
+                buf.write(chunk, 0, n);
+            }
+            body = buf.toByteArray();
+        }
+        if (oversize) {
+            response.setStatus(413);
+            response.setContentType("application/json;charset=utf-8");
+            response.getWriter().write("{\"error\":{\"message\":\"请求体超过上限 "
+                    + (MAX_BODY_BYTES / 1024 / 1024) + "MB\",\"type\":\"invalid_request_error\"}}");
+            return;
+        }
         String message = null;
         if (body.length == 0) {
             message = "请求体为空";

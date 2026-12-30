@@ -266,8 +266,8 @@ public class OpenAiGatewayController {
                         .status(403)
                         .contentType("application/json;charset=utf-8")
                         .header("X-Queue-Reason", "level_insufficient")
-                        .body("{\"error\":{\"message\":\"" + tierReason
-                                + "\",\"type\":\"level_insufficient\",\"code\":\"level_insufficient\"}}");
+                        .body("{\"error\":{\"message\":" + jsonStr(tierReason)
+                                + ",\"type\":\"level_insufficient\",\"code\":\"level_insufficient\"}}");
             }
         }
         // W199 上下文上限：请求估算 prompt token 超过命中档位上下文时 400 context_length_exceeded
@@ -1269,8 +1269,8 @@ public class OpenAiGatewayController {
                     .status(404)
                     .contentType("application/json;charset=utf-8")
                     .header("X-Queue-Reason", "model_unavailable")
-                    .body("{\"error\":{\"message\":\"" + reason
-                            + "\",\"type\":\"model_unavailable\",\"code\":\"model_unavailable\"}}");
+                    .body("{\"error\":{\"message\":" + jsonStr(reason)
+                            + ",\"type\":\"model_unavailable\",\"code\":\"model_unavailable\"}}");
         }
         String code = decision.reason().contains("等级") ? "level_blocked" : "backend_full";
         ResponseBuilder.RawResponse raw = ResponseBuilder.raw()
@@ -1361,6 +1361,18 @@ public class OpenAiGatewayController {
             return "slot_race";
         }
         return "queued";
+    }
+
+    /** W216 P2-1：把任意字符串安全转义为 JSON 字符串字面量（含外层引号），防止用户输入破坏 JSON 结构 */
+    private static String jsonStr(String s) {
+        if (s == null) {
+            return "\"\"";
+        }
+        try {
+            return MAPPER.writeValueAsString(s);
+        } catch (Exception e) {
+            return "\"\"";
+        }
     }
 
     /** W199：GET /v1/models 按 Key 等级与上下文上限返回聚合后的可见模型清单 */

@@ -1097,7 +1097,13 @@ public class AdminController {
         return ResponseBuilder.redirect("/admin/models?message=" + urlEncode("已复制档位"));
     }
 
-    /** W199：应用示例档位（qwen4-35b-a3b 256K/512K/1M + A100/20582 与 RTX3090双卡/20514 并发示例，幂等不覆盖手工值）。 */
+    /**
+     * W199：应用示例档位（qwen4-35b-a3b 256K/512K/1M + A100/20582 与 RTX3090双卡/20514 并发示例，幂等不覆盖手工值）。
+     * <p>
+     * W216 P3-8 注意：此示例的模型名（qwen4-35b-a3b）、上下文档位与后端标识（20582/20514）
+     * 均针对<b>当前这套部署拓扑</b>写死；换环境（后端标识不同、模型名不同）时不要直接套用，
+     * 需按实际拓扑改这里或在后台手工登记档位。
+     */
     public Response applyExampleModelTiers(Request request) {
         int created = 0;
         // W199 模型启用基线：qwen3.8-27b / qwen3.8-27b-fast 需 enabled=1，权限由 min_level 控制

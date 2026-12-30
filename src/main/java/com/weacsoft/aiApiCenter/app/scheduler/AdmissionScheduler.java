@@ -536,7 +536,10 @@ public class AdmissionScheduler {
                         Integer quota = tier.getTierConcurrency();
                         if (quota != null && quota > 0) {
                             // 档位键带上下文长度，区分同模型的不同上下文档位
-                            String tierKey = modelName.trim() + "@" + tier.getContextLength();
+                            // W216 P2-2：模型名小写归一，与 tierHit 查询侧及 W199 后端档位键口径一致，
+                            // 避免模型名大小写不一致时配额登记与查询对不上（配额静默失效）。
+                            String tierKey = modelName.trim().toLowerCase(java.util.Locale.ROOT)
+                                    + "@" + tier.getContextLength();
                             state.setTierConcurrency(backend.getBackendId(), tierKey, quota);
                         }
                     }
@@ -579,7 +582,9 @@ public class AdmissionScheduler {
             }
             // 配额必须已登记进 state 才生效（与 syncTierConcurrency 的键口径一致），
             // 避免「登记还没发生」时误判档位满。
-            String tierKey = model.trim() + "@" + tier.getContextLength();
+            // W216 P2-2：模型名小写归一，与 syncTierConcurrency 登记侧口径一致。
+            String tierKey = model.trim().toLowerCase(java.util.Locale.ROOT)
+                    + "@" + tier.getContextLength();
             if (state.tierConcurrencyOf(chosen.getBackendId(), tierKey) <= 0) {
                 return backendTierHit(chosen, model, keyLevel, maxContextLength, null, 0);
             }

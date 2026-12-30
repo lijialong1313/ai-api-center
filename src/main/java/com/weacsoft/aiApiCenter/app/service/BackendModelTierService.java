@@ -88,6 +88,15 @@ public class BackendModelTierService {
 
         BackendModelTier tier = find(bid, name, contextLength);
         if (tier == null) {
+            // W216 P3-6：同 BackendPoolService 的软删恢复语义——三元组唯一键 + BaseModel 软删除，
+            // 被软删的同名档位行仍在表里占用唯一索引；重建时先恢复旧行再刷新字段，避免撞唯一键。
+            BackendModelTier trashed = findTrashed(bid, name, contextLength);
+            if (trashed != null) {
+                reviveTier(trashed, concurrency, level, on);
+                log.info("[backend-tier] 复用软删除的同名档位: id={}, backend={}, model={}, ctx={}",
+                        trashed.getId(), bid, name, contextLength);
+                return trashed;
+            }
             tier = new BackendModelTier();
             tier.setBackendId(bid);
             tier.setModelName(name);
@@ -110,10 +119,40 @@ public class BackendModelTierService {
         if (tier == null) {
             return false;
         }
+        // W216 P3-6：.delete() 经 BaseModel 软删作用域只写 deleted_at（行仍在表里），
+        // 与 BackendPoolService.delete / Migration_2026_12_30_000004 的软删口径一致。
         BackendModelTier.self().newQuery().where("id", id).delete();
         log.info("[backend-tier] 删除档位: id={}, backend={}, model={}, ctx={}",
                 id, tier.getBackendId(), tier.getModelName(), tier.getContextLength());
         return true;
+    }
+
+    /** 按三元组查被软删的档位（含 deleted_at 非空行；唯一键约束下重建同名档位需要） */
+    private BackendModelTier findTrashed(String backendId, String modelName, Integer contextLength) {
+        if (backendId == null || backendId.isBlank() || modelName == null || modelName.isBlank()
+                || contextLength == null || contextLength <= 0) {
+            return null;
+        }
+        gaarason.database.contract.eloquent.Record<BackendModelTier, Long> record =
+                BackendModelTier.self().onlyTrashed()
+                .where("backend_id", backendId.trim())
+                .where("model_name", modelName.trim().toLowerCase(Locale.ROOT))
+                .where("context_length", contextLength)
+                .first();
+        return record == null ? null : record.toObject();
+    }
+
+    /** 恢复一条被软删的档位并刷新并发/等级/启用字段（复用唯一三元组的旧行） */
+    private BackendModelTier reviveTier(BackendModelTier trashed, Integer concurrency, int level, boolean on) {
+        BackendModelTier.self().withTrashed()
+                .where("id", trashed.getId())
+                .restore();
+        trashed.setTierConcurrency(concurrency);
+        trashed.setMinLevel(level);
+        trashed.setEnabled(on);
+        trashed.setUpdatedAt(TimestampFill.nowString());
+        BackendModelTier saved = trashed.save();
+        return saved != null ? saved : trashed;
     }
 
     /**

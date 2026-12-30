@@ -117,7 +117,11 @@ public class PortalController {
         ));
     }
 
-    /** 有多个 Key 时取等级最高者展示其可见模型，与 highest level 的 /v1/models 口径一致。 */
+    /**
+     * 有多个 Key 时取等级最高者展示其可见模型，与 highest level 的 /v1/models 口径一致。
+     * W216 P3-9：只在 enabled 的 Key 里选；全部停用时返回 null（门户可见模型为空），
+     * 不再兜底返回停用 Key，避免停用 Key 的模型清单泄漏到门户。
+     */
     private static ApiKey pickVisibleKey(List<ApiKey> keys) {
         ApiKey best = null;
         for (ApiKey k : keys) {
@@ -128,7 +132,7 @@ public class PortalController {
                 best = k;
             }
         }
-        return best != null ? best : (keys.isEmpty() ? null : keys.get(0));
+        return best;
     }
 
     /** 上下文长度展示：token 以 M / K 为单位（硬规矩），null/0 显示「不限」。 */
