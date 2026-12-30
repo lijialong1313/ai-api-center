@@ -44,7 +44,6 @@ class W199VisibilityTest {
     private final List<Long> keyIds = new ArrayList<>();
     private final List<Long> tierIds = new ArrayList<>();
     private String prefix;
-    private java.util.Set<String> baselineEnabledNames = java.util.Set.of();
 
     @BeforeEach
     void setUp() {
