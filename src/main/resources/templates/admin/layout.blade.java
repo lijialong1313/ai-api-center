@@ -285,8 +285,11 @@
         .md-dialog-body { font-size: 14px; color: var(--md-on-surface-variant); margin-bottom: 4px; line-height: 1.6; }
         .md-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
         /* W241 遗留修复：弹窗整体滚动时操作按钮（保存/取消）sticky 固定在底部，
-           内容超过 86vh 也不会被裁到滚动区外，用户无需滚到底就能点保存。 */
-        .md-dialog .md-dialog-actions {
+           内容超过 86vh 也不会被裁到滚动区外，用户无需滚到底就能点保存。
+           W243 补：模型编辑弹窗 footer 用 .mec-foot 类名（含「测试模型」按钮），
+           一并纳入 sticky 规则，避免再漏。 */
+        .md-dialog .md-dialog-actions,
+        .md-dialog .mec-foot {
             position: sticky; bottom: -24px;
             margin: 20px -24px -24px; padding: 12px 24px;
             background: var(--md-surface-container-high);

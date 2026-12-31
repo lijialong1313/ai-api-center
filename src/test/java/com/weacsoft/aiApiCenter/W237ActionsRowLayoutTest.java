@@ -90,6 +90,19 @@ class W237ActionsRowLayoutTest {
     }
 
     @Test
+    @DisplayName("模型编辑弹窗 footer（.mec-foot）同样纳入 sticky 规则（W243 验收：保存按钮不被裁出滚动区）")
+    void modelEditFooterIsStickyCovered() throws Exception {
+        String html = mockMvc.perform(get("/admin/models"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(html)
+                .as("模型编辑弹窗 footer 类名是 .mec-foot，必须与 .md-dialog-actions 同规则 sticky，否则内容超长时保存按钮要滚到底才可见")
+                .contains(".md-dialog .mec-foot")
+                .contains("position: sticky; bottom: -24px;");
+    }
+
+    @Test
     @DisplayName("模型管理页操作列渲染 4 个操作按钮（＋档位/复制档位/编辑/删除）")
     void modelsPageActionsColumnRendersAllButtons() throws Exception {
         seedModel();
