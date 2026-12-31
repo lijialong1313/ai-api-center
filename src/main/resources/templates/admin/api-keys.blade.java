@@ -38,8 +38,10 @@
         </div>
         <div style="display:flex;align-items:center;gap:10px">
             <span class="md-chip md-chip--neutral">共 {{ $keyTotal }} 个</span>
-            <mdui-button variant="filled" icon="add" onclick="mdToggleDialog('createKeyDialog')">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
+            {{-- W247：删 icon="add"——mdui-button 的 icon 属性依赖 Material Icons 字体，离线包没带，
+                 图标名会 fallback 成可见文字「add」和手写 svg + 文字叠在一起。保留手写 svg。 --}}
+            <mdui-button variant="filled" onclick="mdToggleDialog('createKeyDialog')">
+                <svg viewBox="0 0 24 24" aria-hidden="true" style="width:18px;height:18px;fill:currentColor"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
                 新建 API Key
             </mdui-button>
         </div>
@@ -76,12 +78,15 @@
             <td>
                 @if($key->hasKeyValue())
                 {{-- 明文保留在 data-full（沿用旧模板机制），默认显示打码值 --}}
-                <div style="display:flex;align-items:center;gap:2px">
+                {{-- W247：原 word-break:break-all 在窄列（auto 布局分配一字宽）里竖排 40+ 行；
+                     改 nowrap + max-width + ellipsis，单行截断，全文看 title，复制按钮走 data-full 不受截断影响 --}}
+                <div style="display:flex;align-items:center;gap:2px;min-width:0">
                     <span class="mono" id="key-{{ $key->getId() }}"
                           data-full="{{ $key->getKeyValue() }}"
                           data-masked="{{ $key->maskedKeyValue() }}"
                           data-showing="0"
-                          style="word-break:break-all">{{ $key->maskedKeyValue() }}</span>
+                          title="{{ $key->maskedKeyValue() }}"
+                          style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:180px">{{ $key->maskedKeyValue() }}</span>
                     <button type="button" class="md-icon-btn md-icon-btn--sm" title="显示 / 隐藏明文" aria-label="显示或隐藏明文"
                             onclick="mdToggleKeyValue({{ $key->getId() }}, this)">
                         <svg class="md-eye-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg>
@@ -158,8 +163,8 @@
     <div class="md-empty-title">还没有 API Key</div>
     <div class="md-empty-sub">创建第一个 Key，客户端即可通过本服务接入 vLLM 后端。</div>
     <div style="margin-top:16px">
-        <mdui-button variant="filled" icon="add" onclick="mdToggleDialog('createKeyDialog')">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
+        <mdui-button variant="filled" onclick="mdToggleDialog('createKeyDialog')">
+            <svg viewBox="0 0 24 24" aria-hidden="true" style="width:18px;height:18px;fill:currentColor"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
             新建 API Key
         </mdui-button>
     </div>
@@ -293,6 +298,8 @@
         if (!el) { return; }
         var showing = el.dataset.showing === '1';
         el.textContent = showing ? el.dataset.masked : el.dataset.full;
+        // W247：title 跟内容走，截断时悬浮能看到当前显示的完整值
+        el.title = el.textContent;
         el.dataset.showing = showing ? '0' : '1';
         var on = btn.querySelector('.md-eye-on');
         var off = btn.querySelector('.md-eye-off');

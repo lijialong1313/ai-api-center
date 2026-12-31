@@ -109,25 +109,28 @@
             @foreach($byKey as $kid => $u)
             <tr>
                 <td>
-                    {{ $u.label }}<br>
-                    <span class="mono muted" style="font-size:11px">{{ $u.keyPrefix }}…</span>
-                    @if($u.enabled === false)<span class="md-chip md-chip--warn">已停用</span>@endif
+                    {{-- W247：KeyUsage 是 public 字段的普通 POJO，jaravel 模板点语法（$u.label）
+                         解析不到字段会打印对象 toString（用户实拍 "UsageLogService$KeyUsage@..."）；
+                         改箭头语法走反射字段读取（同文件 $u->totalTokensM() 已在用，口径一致） --}}
+                    {{ $u->label }}<br>
+                    <span class="mono muted" style="font-size:11px">{{ $u->keyPrefix }}…</span>
+                    @if($u->enabled === false)<span class="md-chip md-chip--warn">已停用</span>@endif
                 </td>
                 <td>
-                    @if($u.ownerName)
-                    {{ $u.ownerName }}
+                    @if($u->ownerName)
+                    {{ $u->ownerName }}
                     @else
                     <span class="muted">—</span>
                     @endif
                 </td>
-                <td class="mono">{{ $u.total }}</td>
-                <td class="mono">{{ $u.success }}</td>
-                <td class="mono">{{ $u.failure }}</td>
-                <td class="mono">{{ $u.timeout }}</td>
+                <td class="mono">{{ $u->total }}</td>
+                <td class="mono">{{ $u->success }}</td>
+                <td class="mono">{{ $u->failure }}</td>
+                <td class="mono">{{ $u->timeout }}</td>
                 <td class="mono">{{ sprintf('%.2f', $u->totalTokensM()) }} M</td>
                 <td class="mono">{{ sprintf('%.2f', $u->promptTokensM()) }} M / {{ sprintf('%.2f', $u->completionTokensM()) }} M</td>
                 <td class="mono">
-                    @if($u.priced){{ sprintf('%.4f', $u->cost) }}@else<span class="muted">未定价</span>@endif
+                    @if($u->priced){{ sprintf('%.4f', $u->cost) }}@else<span class="muted">未定价</span>@endif
                 </td>
                 <td class="mono">{{ $u->avgExecMillis }} ms</td>
                 <td class="mono" style="font-size:11px">{{ $u->lastUsedAt ?: '—' }}</td>
@@ -148,7 +151,7 @@
     <div class="md-card-header">
         <h2 class="md-card-title">
             @if($selectedKey)
-            请求明细 · {{ $selectedKey.label }}
+            请求明细 · {{ $selectedKey->label }}
             @else
             请求明细（全部 Key）
             @endif
