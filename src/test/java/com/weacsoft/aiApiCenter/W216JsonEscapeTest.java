@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import com.weacsoft.aiApiCenter.app.model.AiModel;
+import com.weacsoft.aiApiCenter.app.scheduler.AdmissionState;
+import com.weacsoft.aiApiCenter.app.scheduler.WeightedFairnessGate;
 import com.weacsoft.aiApiCenter.app.service.ApiKeyService;
 import com.weacsoft.aiApiCenter.app.service.BackendPoolService;
 import com.weacsoft.aiApiCenter.app.service.ModelService;
@@ -61,6 +63,10 @@ class W216JsonEscapeTest {
     private ResponseCacheService responseCacheService;
     @Autowired
     private DataSource dataSource;
+    @Autowired
+    private AdmissionState admissionState;
+    @Autowired
+    private WeightedFairnessGate fairnessGate;
 
     @LocalServerPort
     private int port;
@@ -79,6 +85,12 @@ class W216JsonEscapeTest {
     void startBackend() throws Exception {
         responseCacheService.clear();
         cleanBusinessTables();
+        // 持久化 SQLite 测试库跨测试/跨运行残留业务行，调度器侧还有跨测试共享的
+        // 内存状态。两类残留都会污染本类的模型路由前提（404 分支要求「后端只挂
+        // qwen、无后端承载 QUOTED_MODEL」），每个用例前必须复位。
+        cleanSchedulingTables();
+        admissionState.reset();
+        fairnessGate.reset();
 
         backend = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         backend.setExecutor(Executors.newFixedThreadPool(2));
@@ -150,6 +162,31 @@ class W216JsonEscapeTest {
                     stmt.executeUpdate("DELETE FROM " + table);
                 } catch (Exception ignored) {
                 }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * 清掉 ai_models / backend_model_tiers 里残留的业务行。
+     * <p>
+     * 本类两个用例都依赖「注册表干净」这一前提：用例 1 要 selectTier 返回 null
+     * 才能命中 403 分支，用例 2 要注册表里查不到 QUOTED_MODEL。测试库是持久化
+     * SQLite，前序测试类或历史运行残留的 ai_models 行会让前提失效（404 分支被
+     * 残留档位干扰、X-Queue-Reason 变空）。只清本类自己建的档位名与固定测试名，
+     * 不动生产/其他测试类登记的真实模型。
+     */
+    private void cleanSchedulingTables() {
+        try (java.sql.Connection conn = dataSource.getConnection();
+             java.sql.Statement stmt = conn.createStatement()) {
+            try {
+                stmt.executeUpdate("DELETE FROM ai_models WHERE model_name = '"
+                        + QUOTED_MODEL.replace("'", "''") + "'");
+            } catch (Exception ignored) {
+            }
+            try {
+                stmt.executeUpdate("DELETE FROM backend_model_tiers");
+            } catch (Exception ignored) {
             }
         } catch (Exception ignored) {
         }
