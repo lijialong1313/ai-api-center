@@ -22,7 +22,7 @@
         <maven.compiler.source>17</maven.compiler.source>
         <maven.compiler.target>17</maven.compiler.target>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <jaravel.version>0.1.3</jaravel.version>
+        <jaravel.version>0.1.4</jaravel.version>
     </properties>
 
     <dependencies>

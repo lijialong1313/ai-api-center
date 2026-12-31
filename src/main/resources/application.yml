@@ -40,7 +40,6 @@ jaravel:
     driver: ${QUEUE_DRIVER:sync}
     database:
       table: jobs
-      auto-start: false
     redis-connection: ""
 
   # ---------- 缓存：in-flight 标记 / 权重缓存 ----------
