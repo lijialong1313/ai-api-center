@@ -474,7 +474,13 @@
                                 <label class="md-check-chip"><input type="checkbox" data-strength="max">最大</label>
                             </div>
                             <div class="md-strength-values">
-                            <div class="md-strength-value-row" data-strength-value="off" style="display:none"><span>关</span><input class="md-input" type="text" value="" placeholder="省略(空)"></div>\n                            <div class="md-strength-value-row" data-strength-value="minimal" style="display:none"><span>极低</span><input class="md-input" type="text" value="minimal"></div>\n                            <div class="md-strength-value-row" data-strength-value="low" style="display:none"><span>低</span><input class="md-input" type="text" value="low"></div>\n                            <div class="md-strength-value-row" data-strength-value="medium" style="display:none"><span>中</span><input class="md-input" type="text" value="medium"></div>\n                            <div class="md-strength-value-row" data-strength-value="high" style="display:none"><span>高</span><input class="md-input" type="text" value="high"></div>\n                            <div class="md-strength-value-row" data-strength-value="xhigh" style="display:none"><span>超高</span><input class="md-input" type="text" value="xhigh"></div>\n                            <div class="md-strength-value-row" data-strength-value="max" style="display:none"><span>最大</span><input class="md-input" type="text" value="max"></div>
+                            <div class="md-strength-value-row" data-strength-value="off" style="display:none"><span>关</span><input class="md-input" type="text" value="" placeholder="省略(空)"></div>
+                            <div class="md-strength-value-row" data-strength-value="minimal" style="display:none"><span>极低</span><input class="md-input" type="text" value="minimal"></div>
+                            <div class="md-strength-value-row" data-strength-value="low" style="display:none"><span>低</span><input class="md-input" type="text" value="low"></div>
+                            <div class="md-strength-value-row" data-strength-value="medium" style="display:none"><span>中</span><input class="md-input" type="text" value="medium"></div>
+                            <div class="md-strength-value-row" data-strength-value="high" style="display:none"><span>高</span><input class="md-input" type="text" value="high"></div>
+                            <div class="md-strength-value-row" data-strength-value="xhigh" style="display:none"><span>超高</span><input class="md-input" type="text" value="xhigh"></div>
+                            <div class="md-strength-value-row" data-strength-value="max" style="display:none"><span>最大</span><input class="md-input" type="text" value="max"></div>
                             </div>
                             <input type="hidden" name="reasoningLevel" id="modelEditReasoning" value="">
                         </div>
@@ -553,7 +559,13 @@
                                 <label class="md-check-chip"><input type="checkbox" data-strength="max">最大</label>
                             </div>
                             <div class="md-strength-values">
-                            <div class="md-strength-value-row" data-strength-value="off" style="display:none"><span>关</span><input class="md-input" type="text" value="" placeholder="省略(空)"></div>\n                            <div class="md-strength-value-row" data-strength-value="minimal" style="display:none"><span>极低</span><input class="md-input" type="text" value="minimal"></div>\n                            <div class="md-strength-value-row" data-strength-value="low" style="display:none"><span>低</span><input class="md-input" type="text" value="low"></div>\n                            <div class="md-strength-value-row" data-strength-value="medium" style="display:none"><span>中</span><input class="md-input" type="text" value="medium"></div>\n                            <div class="md-strength-value-row" data-strength-value="high" style="display:none"><span>高</span><input class="md-input" type="text" value="high"></div>\n                            <div class="md-strength-value-row" data-strength-value="xhigh" style="display:none"><span>超高</span><input class="md-input" type="text" value="xhigh"></div>\n                            <div class="md-strength-value-row" data-strength-value="max" style="display:none"><span>最大</span><input class="md-input" type="text" value="max"></div>
+                            <div class="md-strength-value-row" data-strength-value="off" style="display:none"><span>关</span><input class="md-input" type="text" value="" placeholder="省略(空)"></div>
+                            <div class="md-strength-value-row" data-strength-value="minimal" style="display:none"><span>极低</span><input class="md-input" type="text" value="minimal"></div>
+                            <div class="md-strength-value-row" data-strength-value="low" style="display:none"><span>低</span><input class="md-input" type="text" value="low"></div>
+                            <div class="md-strength-value-row" data-strength-value="medium" style="display:none"><span>中</span><input class="md-input" type="text" value="medium"></div>
+                            <div class="md-strength-value-row" data-strength-value="high" style="display:none"><span>高</span><input class="md-input" type="text" value="high"></div>
+                            <div class="md-strength-value-row" data-strength-value="xhigh" style="display:none"><span>超高</span><input class="md-input" type="text" value="xhigh"></div>
+                            <div class="md-strength-value-row" data-strength-value="max" style="display:none"><span>最大</span><input class="md-input" type="text" value="max"></div>
                             </div>
                             <input type="hidden" name="reasoningLevel" value="">
                         </div>

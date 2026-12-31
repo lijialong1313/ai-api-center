@@ -56,6 +56,7 @@
                 <option value="ADMITTED" @if($outcome === 'ADMITTED')selected@endif>放行（ADMITTED）</option>
                 <option value="REJECTED" @if($outcome === 'REJECTED')selected@endif>准入拒绝（REJECTED）</option>
                 <option value="FORWARD_ERROR" @if($outcome === 'FORWARD_ERROR')selected@endif>转发失败（FORWARD_ERROR）</option>
+                <option value="QUEUE_ABANDONED" @if($outcome === 'QUEUE_ABANDONED')selected@endif>排队放弃（QUEUE_ABANDONED）</option>
                 <option value="ILLEGAL_NO_SESSION" @if($outcome === 'ILLEGAL_NO_SESSION')selected@endif>不合法请求（缺 session-id）</option>
             </select>
         </div>
@@ -70,7 +71,7 @@
                 @endif
             </select>
         </div>
-        <button type="submit" class="md-btn md-btn--primary">查询</button>
+        <button type="submit" class="md-btn">查询</button>
         <a class="md-btn md-btn--tonal" href="/admin/usage">重置</a>
     </form>
 </div>
