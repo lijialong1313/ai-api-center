@@ -307,7 +307,9 @@ public class ModelService {
         m.setEnabled(enabled != null && enabled);
         m.setContextLength(ctx);
         m.setMaxOutputTokens(maxOutputTokens != null && maxOutputTokens > 0 ? maxOutputTokens : null);
-        m.setInputTypes(inputTypes == null || inputTypes.isBlank() ? null : inputTypes.trim());
+        // W235：inputTypes 缺省默认 "text"（所有模型都支持文本，用户 2026-12-31 口径）；
+        // 图片模态仍需用户主动勾选。updateCardConfig/update 的「null=不改」语义不受影响。
+        m.setInputTypes(inputTypes == null || inputTypes.isBlank() ? "text" : inputTypes.trim());
         m.setReasoningLevel(reasoningLevel == null || reasoningLevel.isBlank() ? null : reasoningLevel.trim().toLowerCase());
         m.setMinLevel(minLevel != null && minLevel > 0 ? minLevel : 0);
         m.setTierConcurrency(tierConcurrency != null && tierConcurrency > 0 ? tierConcurrency : null);

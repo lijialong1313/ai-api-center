@@ -75,6 +75,7 @@ class W233ReasoningStrengthTest {
     @Test
     @DisplayName("① /admin/backends 页两个弹窗的推理强度块都带 mdStrengthChanged 联动")
     void backendsPageReasoningBlocksAreWired() throws Exception {
+        seedBackend();
         String html = mockMvc.perform(get("/admin/backends"))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
@@ -86,6 +87,22 @@ class W233ReasoningStrengthTest {
         assertThat(wired).as("每个推理强度块都应绑定 mdStrengthChanged").isGreaterThanOrEqualTo(2);
         // 复选框本身不再需要逐框绑定（change 冒泡到块级即可），但隐藏域必须在块内
         assertThat(html).contains("name=\"reasoningLevel\"");
+    }
+
+    @Test
+    @DisplayName("③ /admin/backends 页模态默认勾选：文本默认勾、图片不默认勾（W235）")
+    void backendsPageInputTypesDefaultTextOnly() throws Exception {
+        seedBackend();
+        String html = mockMvc.perform(get("/admin/backends"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        // 编辑模型弹窗（共享弹窗，恒渲染）：文本复选带 checked、hidden 默认 text。
+        // ＋添加模型弹窗在 @foreach($backends) 内，空库时不渲染，故不断言其存在性。
+        assertThat(html).contains("value=\"text\" checked");
+        assertThat(html).contains("id=\"modelEditInputTypesValue\" value=\"text\"");
+        // 图片复选不能带 checked
+        assertThat(html).doesNotContain("value=\"image\" checked");
     }
 
     @Test
@@ -138,6 +155,49 @@ class W233ReasoningStrengthTest {
                         .param("reasoningLevel", "low"))
                 .andExpect(status().isOk());
         assertThat(AiModel.findByModelName(modelName).getReasoningLevel()).isEqualTo("low");
+    }
+
+    @Test
+    @DisplayName("④ backend-model-entry 不传 inputTypes → 注册新模型落库默认 text（W235 服务端兜底）")
+    void backendModelEntryDefaultsInputTypesToText() throws Exception {
+        String backendId = "w235-b-" + UUID.randomUUID().toString().substring(0, 8);
+        BackendPool pool = backendPoolService.create(backendId, "W235测试后端",
+                "http://127.0.0.1:23335/v1", 2, "/health", "test-key", null, 0);
+        backendIds.add(pool.getId());
+
+        String modelName = "w235-model-" + UUID.randomUUID().toString().substring(0, 8);
+        modelNames.add(modelName);
+
+        // 不传 inputTypes：新模型注册后应落库默认 "text"（所有模型都支持文本）
+        mockMvc.perform(post("/admin/backends/backend-model-entry")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("id", String.valueOf(pool.getId()))
+                        .param("model", modelName))
+                .andExpect(status().isOk());
+
+        AiModel m = AiModel.findByModelName(modelName);
+        assertThat(m).as("模型应已注册").isNotNull();
+        assertThat(m.getInputTypes()).as("inputTypes 缺省应落库为 text").isEqualTo("text");
+
+        // 显式提交 text,image 时应覆盖默认值
+        mockMvc.perform(post("/admin/backends/backend-model-entry")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("id", String.valueOf(pool.getId()))
+                        .param("model", modelName)
+                        .param("inputTypes", "text,image"))
+                .andExpect(status().isOk());
+        assertThat(AiModel.findByModelName(modelName).getInputTypes()).isEqualTo("text,image");
+    }
+
+    /**
+     * W235：/admin/backends 的「＋添加模型 / 编辑模型」弹窗都在 {@code @foreach($backends)} 内，
+     * 页面无后端时这两个弹窗根本不渲染。页面级断言必须先种一台后端。
+     */
+    private void seedBackend() {
+        String backendId = "w233-seed-" + UUID.randomUUID().toString().substring(0, 8);
+        BackendPool pool = backendPoolService.create(backendId, "W233种子后端",
+                "http://127.0.0.1:23331/v1", 1, "/health", "test-key", null, 0);
+        backendIds.add(pool.getId());
     }
 
     private static int countOccurrences(String text, String needle) {

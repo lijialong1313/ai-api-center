@@ -449,9 +449,9 @@
                     <div class="md-field md-field--full">
                         <label>输入类型</label>
                         <div class="md-check-row md-card-input-types" id="modelEditInputTypes" onchange="mdSyncCardInputTypes(this)">
-                            <label class="md-check-chip"><input type="checkbox" value="text">文本</label>
+                            <label class="md-check-chip"><input type="checkbox" value="text" checked>文本</label>
                             <label class="md-check-chip"><input type="checkbox" value="image">图片</label>
-                            <input type="hidden" name="inputTypes" id="modelEditInputTypesValue" value="">
+                            <input type="hidden" name="inputTypes" id="modelEditInputTypesValue" value="text">
                         </div>
                     </div>
                     <div class="md-field md-field--full">
@@ -797,6 +797,9 @@
         var row = document.getElementById('modelEditInputTypes');
         var types = String(d.input || '').toLowerCase().split(/[,，\s]+/).filter(Boolean);
         if (row) {
+            // W235：已存模型 inputTypes 为空（老数据/未填）时，编辑回显默认勾「文本」——
+            // 所有模型都支持文本，与新建/默认口径一致；图片仍需用户主动勾选。
+            if (!types.length) types = ['text'];
             row.querySelectorAll('input[type="checkbox"]').forEach(function (c) { c.checked = types.indexOf(c.value) >= 0; });
             var hidden = document.getElementById('modelEditInputTypesValue');
             if (hidden) hidden.value = types.join(',');
