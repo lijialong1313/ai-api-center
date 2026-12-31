@@ -260,7 +260,7 @@
         .md-table tbody tr { transition: background 0.12s; }
         .md-table tbody tr:hover { background: var(--md-surface-container-low); }
         .md-table tbody tr:last-child td { border-bottom: none; }
-        .md-cell-actions { display: flex; gap: 2px; justify-content: flex-end; align-items: center; flex-wrap: wrap; min-width: max-content; }
+        .md-cell-actions { display: flex; gap: 2px; justify-content: flex-end; align-items: center; flex-wrap: nowrap; min-width: max-content; }
 
         /* ---------- 对话框 ---------- */
         .md-dialog-overlay {
