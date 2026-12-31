@@ -66,7 +66,7 @@
         <div class="provider-rows">
             <div class="provider-row">
                 <label class="provider-label" for="backendName-{{ $backend->getId() }}">名字</label>
-                <input class="md-input" type="text" id="backendName-{{ $backend->getId() }}" name="name" value="{{ $backend->getName() }}" form="backendForm-{{ $backend->getId() }}">
+                <mdui-text-field id="backendName-{{ $backend->getId() }}" name="name" value="{{ $backend->getName() }}" form="backendForm-{{ $backend->getId() }}" variant="outlined"></mdui-text-field>
             </div>
             <div class="provider-row">
                 <label class="provider-label" for="backendApiKey-{{ $backend->getId() }}">API key</label>
@@ -95,16 +95,16 @@
             </div>
             <div class="provider-row">
                 <label class="provider-label" for="backendUrl-{{ $backend->getId() }}">接口地址</label>
-                <input class="md-input mono" type="text" id="backendUrl-{{ $backend->getId() }}" name="baseUrl" value="{{ $backend->getBaseUrl() }}" form="backendForm-{{ $backend->getId() }}">
+                <mdui-text-field id="backendUrl-{{ $backend->getId() }}" name="baseUrl" value="{{ $backend->getBaseUrl() }}" form="backendForm-{{ $backend->getId() }}" variant="outlined"></mdui-text-field>
             </div>
             <div class="provider-row">
                 <label class="provider-label" for="backendProtocol-{{ $backend->getId() }}">协议</label>
-                <select class="md-select" id="backendProtocol-{{ $backend->getId() }}" name="protocol" form="backendForm-{{ $backend->getId() }}">
-                    <option value="">OpenAI Chat Completions</option>
-                    <option value="OpenAI Responses" @if($backend->resolvedProtocol() == 'OpenAI Responses')selected@endif>OpenAI Responses</option>
-                    <option value="Anthropic Messages" @if($backend->resolvedProtocol() == 'Anthropic Messages')selected@endif>Anthropic Messages</option>
-                    <option value="Ollama" @if($backend->resolvedProtocol() == 'Ollama')selected@endif>Ollama</option>
-                </select>
+                <mdui-select id="backendProtocol-{{ $backend->getId() }}" name="protocol" form="backendForm-{{ $backend->getId() }}" variant="outlined">
+                    <mdui-menu-item value="">OpenAI Chat Completions</mdui-menu-item>
+                    <mdui-menu-item value="OpenAI Responses" @if($backend->resolvedProtocol() == 'OpenAI Responses')selected@endif>OpenAI Responses</mdui-menu-item>
+                    <mdui-menu-item value="Anthropic Messages" @if($backend->resolvedProtocol() == 'Anthropic Messages')selected@endif>Anthropic Messages</mdui-menu-item>
+                    <mdui-menu-item value="Ollama" @if($backend->resolvedProtocol() == 'Ollama')selected@endif>Ollama</mdui-menu-item>
+                </mdui-select>
             </div>
         </div>
         <div style="margin-top:8px">
@@ -290,31 +290,31 @@
                 <div class="md-field--grid">
                     <div class="md-field">
                         <label>服务商 ID</label>
-                        <input class="md-input" type="text" name="backendId" placeholder="留空自动生成 gpu-xxxxxxxx">
+                        <mdui-text-field name="backendId" placeholder="留空自动生成 gpu-xxxxxxxx" variant="outlined"></mdui-text-field>
                         <div class="md-hint">留空自动生成 gpu-xxxxxxxx</div>
                     </div>
                     <div class="md-field">
                         <label>名字</label>
-                        <input class="md-input" type="text" name="name" placeholder="如 3090 双卡机" required>
+                        <mdui-text-field name="name" placeholder="如 3090 双卡机" required variant="outlined"></mdui-text-field>
                     </div>
                     <div class="md-field md-field--full">
                         <label>接口地址</label>
-                        <input class="md-input mono" type="text" name="baseUrl" placeholder="http://10.0.0.8:8000" required>
+                        <mdui-text-field name="baseUrl" placeholder="http://10.0.0.8:8000" required variant="outlined"></mdui-text-field>
                         <div class="md-hint">OpenAI 兼容端点，例 http://10.0.0.8:8000</div>
                     </div>
                     <div class="md-field md-field--full">
                         <label>协议</label>
-                        <select class="md-select" name="protocol">
-                            <option value="">OpenAI Chat Completions</option>
-                            <option value="OpenAI Responses">OpenAI Responses</option>
-                            <option value="Anthropic Messages">Anthropic Messages</option>
-                            <option value="Ollama">Ollama</option>
-                        </select>
+                        <mdui-select name="protocol" variant="outlined">
+                            <mdui-menu-item value="">OpenAI Chat Completions</mdui-menu-item>
+                            <mdui-menu-item value="OpenAI Responses">OpenAI Responses</mdui-menu-item>
+                            <mdui-menu-item value="Anthropic Messages">Anthropic Messages</mdui-menu-item>
+                            <mdui-menu-item value="Ollama">Ollama</mdui-menu-item>
+                        </mdui-select>
                         <div class="md-hint">留空按 OpenAI Chat Completions</div>
                     </div>
                     <div class="md-field md-field--full">
                         <label>API key</label>
-                        <input class="md-input" type="password" name="apiKey" placeholder="vLLM 的 Key" autocomplete="new-password">
+                        <mdui-text-field name="apiKey" type="password" placeholder="vLLM 的 Key" variant="outlined"></mdui-text-field>
                         <div class="md-hint">上游 vLLM API Key；留空透传客户端 Key</div>
                     </div>
                     <div class="md-field md-field--full">
@@ -324,8 +324,8 @@
                 </div>
             </div>
             <div class="md-dialog-actions">
-                <button type="button" class="md-btn md-btn--text" onclick="mdToggleDialog('createBackendDialog')">取消</button>
-                <button type="submit" class="md-btn md-btn--tonal">＋ 添加后端</button>
+                <mdui-button variant="text" onclick="mdToggleDialog('createBackendDialog')">取消</mdui-button>
+                <mdui-button type="submit" variant="tonal">＋ 添加后端</mdui-button>
             </div>
         </form>
     </div>
@@ -342,7 +342,7 @@
                 <div class="md-field--grid">
                     <div class="md-field">
                         <label>名称</label>
-                        <input class="md-input" type="text" name="name" value="{{ $backend->getName() }}">
+                        <mdui-text-field name="name" value="{{ $backend->getName() }}" variant="outlined"></mdui-text-field>
                     </div>
                     <div class="md-field">
                         <label>后端标识</label>
@@ -351,16 +351,16 @@
                     </div>
                     <div class="md-field md-field--full">
                         <label>vLLM 地址（OpenAI 兼容端点）</label>
-                        <input class="md-input" type="text" name="baseUrl" value="{{ $backend->getBaseUrl() }}">
+                        <mdui-text-field name="baseUrl" value="{{ $backend->getBaseUrl() }}" variant="outlined"></mdui-text-field>
                     </div>
                     <div class="md-field">
                         <label>容量（槽位权重）</label>
-                        <input class="md-input" type="number" name="capacity" value="{{ $backend->getCapacity() }}" min="1" max="64">
+                        <mdui-text-field name="capacity" type="number" value="{{ $backend->getCapacity() }}" min="1" max="64" variant="outlined"></mdui-text-field>
                         <div class="md-hint">最大在途槽位；单并发后端（max_num_seqs=1）填 1</div>
                     </div>
                     <div class="md-field">
                         <label>健康路径</label>
-                        <input class="md-input" type="text" name="healthPath" value="{{ $backend->resolvedHealthPath() }}">
+                        <mdui-text-field name="healthPath" value="{{ $backend->resolvedHealthPath() }}" variant="outlined"></mdui-text-field>
                     </div>
                     <div class="md-field">
                         <label>上游 API Key</label>
@@ -380,29 +380,29 @@
                     </div>
                     <div class="md-field">
                         <label>主模型名</label>
-                        <input class="md-input" type="text" name="defaultModel" value="{{ $backend->getDefaultModel() }}">
+                        <mdui-text-field name="defaultModel" value="{{ $backend->getDefaultModel() }}" variant="outlined"></mdui-text-field>
                         <div class="md-hint">可选</div>
                     </div>
                     <div class="md-field md-field--full">
                         <label>最低 Key 等级</label>
-                        <input class="md-input" type="number" name="minLevel" value="{{ $backend->getMinLevel() }}" min="0" max="99">
+                        <mdui-text-field name="minLevel" type="number" value="{{ $backend->getMinLevel() }}" min="0" max="99" variant="outlined"></mdui-text-field>
                         <div class="md-hint">仅服务等级 ≥ 该值的 Key</div>
                     </div>
                     <div class="md-field">
                         <label>协议</label>
-                        <select class="md-select" name="protocol">
-                            <option value="" @if($backend->resolvedProtocol() == 'OpenAI Chat Completions')selected@endif>OpenAI Chat Completions</option>
-                            <option value="OpenAI Responses" @if($backend->resolvedProtocol() == 'OpenAI Responses')selected@endif>OpenAI Responses</option>
-                            <option value="Anthropic Messages" @if($backend->resolvedProtocol() == 'Anthropic Messages')selected@endif>Anthropic Messages</option>
-                            <option value="Ollama" @if($backend->resolvedProtocol() == 'Ollama')selected@endif>Ollama</option>
-                        </select>
+                        <mdui-select name="protocol" variant="outlined">
+                            <mdui-menu-item value="" @if($backend->resolvedProtocol() == 'OpenAI Chat Completions')selected@endif>OpenAI Chat Completions</mdui-menu-item>
+                            <mdui-menu-item value="OpenAI Responses" @if($backend->resolvedProtocol() == 'OpenAI Responses')selected@endif>OpenAI Responses</mdui-menu-item>
+                            <mdui-menu-item value="Anthropic Messages" @if($backend->resolvedProtocol() == 'Anthropic Messages')selected@endif>Anthropic Messages</mdui-menu-item>
+                            <mdui-menu-item value="Ollama" @if($backend->resolvedProtocol() == 'Ollama')selected@endif>Ollama</mdui-menu-item>
+                        </mdui-select>
                     </div>
                     {{-- W178：模型清单不再在此手工编辑——卡片模型区「＋ 添加模型 / 编辑模型」逐条维护 --}}
                 </div>
             </div>
             <div class="md-dialog-actions">
-                <button type="button" class="md-btn md-btn--text" onclick="mdToggleDialog('editBackendDialog-{{ $backend->getId() }}')">取消</button>
-                <button type="submit" class="md-btn">保存</button>
+                <mdui-button variant="text" onclick="mdToggleDialog('editBackendDialog-{{ $backend->getId() }}')">取消</mdui-button>
+                <mdui-button type="submit" variant="filled">保存</mdui-button>
             </div>
         </form>
     </div>
@@ -488,8 +488,8 @@
                 </div>
             </div>
             <div class="md-dialog-actions">
-                <button type="button" class="md-btn md-btn--text" onclick="mdToggleDialog('modelEditDialog')">取消</button>
-                <button type="submit" class="md-btn">保存</button>
+                <mdui-button variant="text" onclick="mdToggleDialog('modelEditDialog')">取消</mdui-button>
+                <mdui-button type="submit" variant="filled">保存</mdui-button>
             </div>
         </form>
     </div>
@@ -506,29 +506,29 @@
                 <div class="md-field--grid">
                     <div class="md-field md-field--full">
                         <label>模型 ID <span style="color:var(--md-error,#ba1a1a)">*</span></label>
-                        <input class="md-input mono" type="text" name="model" required placeholder="如 qwen3.8-27b">
+                        <mdui-text-field name="model" required placeholder="如 qwen3.8-27b" variant="outlined"></mdui-text-field>
                         <div class="md-hint">与上游 vLLM 的模型名完全一致；自动并入该后端清单，未注册则按下方字段注册</div>
                     </div>
                     <div class="md-field">
                         <label>显示名称</label>
-                        <input class="md-input" type="text" name="displayName" value="" placeholder="可空">
+                        <mdui-text-field name="displayName" value="" placeholder="可空" variant="outlined"></mdui-text-field>
                     </div>
                     <div class="md-field">
                         <label>上下文窗口</label>
-                        <input class="md-input" type="number" name="contextLength" value="" min="0" step="1" placeholder="可空">
+                        <mdui-text-field name="contextLength" type="number" value="" min="0" step="1" placeholder="可空" variant="outlined"></mdui-text-field>
                     </div>
                     <div class="md-field">
                         <label>最大输出</label>
-                        <input class="md-input" type="number" name="maxOutputTokens" value="" min="0" step="1" placeholder="可空">
+                        <mdui-text-field name="maxOutputTokens" type="number" value="" min="0" step="1" placeholder="可空" variant="outlined"></mdui-text-field>
                     </div>
                     <div class="md-field">
                         <label>最低 Key 等级</label>
-                        <input class="md-input" type="number" name="minLevel" value="" min="0" step="1" placeholder="0=不限">
+                        <mdui-text-field name="minLevel" type="number" value="" min="0" step="1" placeholder="0=不限" variant="outlined"></mdui-text-field>
                         <div class="md-hint">仅服务等级 ≥ 该值的 Key</div>
                     </div>
                     <div class="md-field">
                         <label>档位并发</label>
-                        <input class="md-input" type="number" name="tierConcurrency" value="" min="0" step="1" placeholder="空=不限">
+                        <mdui-text-field name="tierConcurrency" type="number" value="" min="0" step="1" placeholder="空=不限" variant="outlined"></mdui-text-field>
                         <div class="md-hint">该上下文档位的并发上限；上下文调小可调高，空=按后端容量</div>
                     </div>
                     <div class="md-field md-field--full">
@@ -573,8 +573,8 @@
                 </div>
             </div>
             <div class="md-dialog-actions">
-                <button type="button" class="md-btn md-btn--text" onclick="mdToggleDialog('addModelDialog-{{ $backend->getId() }}')">取消</button>
-                <button type="submit" class="md-btn">保存</button>
+                <mdui-button variant="text" onclick="mdToggleDialog('addModelDialog-{{ $backend->getId() }}')">取消</mdui-button>
+                <mdui-button type="submit" variant="filled">保存</mdui-button>
             </div>
         </form>
     </div>
@@ -629,16 +629,16 @@
                     </div>
                     <div class="md-field md-field--full">
                         <label for="btEnabled">启用</label>
-                        <select class="md-select" id="btEnabled" name="enabled">
-                            <option value="1">启用</option>
-                            <option value="0">停用</option>
-                        </select>
+                        <mdui-select id="btEnabled" name="enabled" variant="outlined">
+                            <mdui-menu-item value="1">启用</mdui-menu-item>
+                            <mdui-menu-item value="0">停用</mdui-menu-item>
+                        </mdui-select>
                     </div>
                 </div>
             </div>
             <div class="md-dialog-actions">
-                <button type="button" class="md-btn md-btn--text" onclick="mdToggleDialog('backendTierDialog')">取消</button>
-                <button type="submit" class="md-btn">保存档位</button>
+                <mdui-button variant="text" onclick="mdToggleDialog('backendTierDialog')">取消</mdui-button>
+                <mdui-button type="submit" variant="filled">保存档位</mdui-button>
             </div>
         </form>
     </div>

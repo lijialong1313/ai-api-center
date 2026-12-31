@@ -92,7 +92,7 @@
         统计窗口 {{ $windowDays }} 天，保留窗口 {{ $retentionDays }} 天（只清统计类 request_logs，绝不碰 api_keys / admin_users 主数据）。
     </p>
     <form method="post" action="/admin/stats/purge" style="display:inline;">
-        <button type="submit" class="md-btn md-btn--tonal">立即清理过期日志</button>
+        <mdui-button type="submit" variant="tonal">立即清理过期日志</mdui-button>
     </form>
 </div>
 

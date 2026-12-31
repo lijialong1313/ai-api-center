@@ -51,27 +51,27 @@
     <form method="get" action="/admin/usage" style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;">
         <div>
             <label class="muted" style="display:block;font-size:12px;margin-bottom:4px;">状态</label>
-            <select name="outcome" class="md-select">
-                <option value="">全部状态</option>
-                <option value="ADMITTED" @if($outcome === 'ADMITTED')selected@endif>放行（ADMITTED）</option>
-                <option value="REJECTED" @if($outcome === 'REJECTED')selected@endif>准入拒绝（REJECTED）</option>
-                <option value="FORWARD_ERROR" @if($outcome === 'FORWARD_ERROR')selected@endif>转发失败（FORWARD_ERROR）</option>
-                <option value="QUEUE_ABANDONED" @if($outcome === 'QUEUE_ABANDONED')selected@endif>排队放弃（QUEUE_ABANDONED）</option>
-                <option value="ILLEGAL_NO_SESSION" @if($outcome === 'ILLEGAL_NO_SESSION')selected@endif>不合法请求（缺 session-id）</option>
-            </select>
+            <mdui-select name="outcome" variant="outlined">
+                <mdui-menu-item value="" @if($outcome === '' || $outcome === null)selected@endif>全部状态</mdui-menu-item>
+                <mdui-menu-item value="ADMITTED" @if($outcome === 'ADMITTED')selected@endif>放行（ADMITTED）</mdui-menu-item>
+                <mdui-menu-item value="REJECTED" @if($outcome === 'REJECTED')selected@endif>准入拒绝（REJECTED）</mdui-menu-item>
+                <mdui-menu-item value="FORWARD_ERROR" @if($outcome === 'FORWARD_ERROR')selected@endif>转发失败（FORWARD_ERROR）</mdui-menu-item>
+                <mdui-menu-item value="QUEUE_ABANDONED" @if($outcome === 'QUEUE_ABANDONED')selected@endif>排队放弃（QUEUE_ABANDONED）</mdui-menu-item>
+                <mdui-menu-item value="ILLEGAL_NO_SESSION" @if($outcome === 'ILLEGAL_NO_SESSION')selected@endif>不合法请求（缺 session-id）</mdui-menu-item>
+            </mdui-select>
         </div>
         <div>
             <label class="muted" style="display:block;font-size:12px;margin-bottom:4px;">模型</label>
-            <select name="model" class="md-select">
-                <option value="">全部模型</option>
+            <mdui-select name="model" variant="outlined">
+                <mdui-menu-item value="" @if($model === '' || $model === null)selected@endif>全部模型</mdui-menu-item>
                 @if(!empty($modelOptions))
                 @foreach($modelOptions as $mo)
-                <option value="{{ $mo }}" @if($model === $mo)selected@endif>{{ $mo }}</option>
+                <mdui-menu-item value="{{ $mo }}" @if($model === $mo)selected@endif>{{ $mo }}</mdui-menu-item>
                 @endforeach
                 @endif
-            </select>
+            </mdui-select>
         </div>
-        <button type="submit" class="md-btn">查询</button>
+        <mdui-button type="submit" variant="filled">查询</mdui-button>
         <a class="md-btn md-btn--tonal" href="/admin/usage">重置</a>
     </form>
 </div>

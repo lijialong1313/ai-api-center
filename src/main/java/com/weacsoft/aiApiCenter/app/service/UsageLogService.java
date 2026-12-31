@@ -45,6 +45,12 @@ public class UsageLogService {
     public static final int EXPORT_RETENTION_DAYS = 7;
 
     /**
+     * 「未指定模型」筛选哨兵：下拉选项用它表示「模型为 null/空串的流水」。
+     * 库里这类行的 {@code model} 是 null 或空，不能用字面量直接 equals 匹配。
+     */
+    public static final String MODEL_UNSPECIFIED = "(未指定模型)";
+
+    /**
      * 按 API Key 聚合的流水摘要。
      * <p>
      * 字段口径见类注释。token/费用单位与 {@link StatsService.Stats} 一致：
@@ -99,14 +105,17 @@ public class UsageLogService {
     }
 
     /**
-     * 按 API Key 聚合全部流水（14 天保留窗口内）。
+     * 按 API Key 聚合全部流水（14 天保留窗口内），支持状态/模型筛选。
      * <p>
-     * 无流水的 Key 也出现在结果里（全 0），保证「每个 Key 一行」的流水表语义。
+     * 无流水的 Key 也出现在结果里（全 0），保证「每个 Key 一行」的流水表语义；
+     * 筛选生效后无命中流水的 Key 仍保留（聚合表语义），但数字为 0。
      * 排序：最近调用时间倒序（无流水的 Key 排最后）。
      *
+     * @param outcome 状态筛选（可空 = 全部）
+     * @param model   模型筛选（可空 = 全部；哨兵 {@link #MODEL_UNSPECIFIED} 命中模型为空的流水）
      * @return apiKeyId → KeyUsage（LinkedHashMap，按最近调用时间倒序）
      */
-    public Map<Long, KeyUsage> byApiKey() {
+    public Map<Long, KeyUsage> byApiKey(String outcome, String model) {
         List<RequestLog> logs = loadAll();
         Map<Long, KeyUsage> map = new LinkedHashMap<>();
         for (ApiKey key : ApiKey.all()) {
@@ -120,8 +129,6 @@ public class UsageLogService {
             u.ownerName = resolveOwnerName(key.getOwnerId());
             map.put(key.getId(), u);
         }
-        long execSum = 0;
-        long execCount = 0;
         Map<Long, long[]> execAcc = new LinkedHashMap<>();
         for (RequestLog r : logs) {
             Long kid = r.getApiKeyId();
@@ -130,13 +137,19 @@ public class UsageLogService {
                 // 无 Key 归属的记录（理论上不出现，鉴权失败不落库）：跳过
                 continue;
             }
+            if (outcome != null && !outcome.isBlank() && !outcome.equals(r.getOutcome())) {
+                continue;
+            }
+            if (model != null && !model.isBlank() && !modelMatches(model, r.getModel())) {
+                continue;
+            }
             u.total++;
-            String outcome = r.getOutcome();
+            String rowOutcome = r.getOutcome();
             Integer httpStatus = r.getHttpStatus();
-            boolean admitted = RequestLog.OUTCOME_ADMITTED.equals(outcome);
+            boolean admitted = RequestLog.OUTCOME_ADMITTED.equals(rowOutcome);
             if (admitted && httpStatus != null && httpStatus >= 200 && httpStatus < 300) {
                 u.success++;
-            } else if (RequestLog.OUTCOME_FORWARD_ERROR.equals(outcome)
+            } else if (RequestLog.OUTCOME_FORWARD_ERROR.equals(rowOutcome)
                     || (httpStatus != null && httpStatus >= 400)) {
                 u.failure++;
             } else if (!admitted && httpStatus != null && httpStatus == 503) {
@@ -206,7 +219,7 @@ public class UsageLogService {
             if (outcome != null && !outcome.isBlank() && !outcome.equals(r.getOutcome())) {
                 continue;
             }
-            if (model != null && !model.isBlank() && !model.equals(r.getModel())) {
+            if (model != null && !model.isBlank() && !modelMatches(model, r.getModel())) {
                 continue;
             }
             filtered.add(r);
@@ -243,7 +256,7 @@ public class UsageLogService {
             if (outcome != null && !outcome.isBlank() && !outcome.equals(r.getOutcome())) {
                 continue;
             }
-            if (model != null && !model.isBlank() && !model.equals(r.getModel())) {
+            if (model != null && !model.isBlank() && !modelMatches(model, r.getModel())) {
                 continue;
             }
             filtered.add(r);
@@ -262,6 +275,24 @@ public class UsageLogService {
         int to = Math.min(from + PAGE_SIZE, total);
         List<RequestLog> pageRows = from >= total ? List.of() : filtered.subList(from, to);
         return new PageResult(pageRows, total, pages, p);
+    }
+
+    /**
+     * W238 修复：模型下拉选项改由全保留窗口（loadAll，14 天）构建，与明细表同窗口——
+     * 原来用 exportAll（仅最近 7 天）构建，8-14 天前用过的模型不在下拉里，选中也查不到。
+     * 空模型归为哨兵 {@link #MODEL_UNSPECIFIED}，与 {@link #modelMatches} 的命中口径一致。
+     *
+     * @return 去重排序后的模型名列表（哨兵排在字面量之间按字典序）
+     */
+    public List<String> modelOptions() {
+        List<RequestLog> logs = loadAll();
+        java.util.Set<String> names = new java.util.LinkedHashSet<>();
+        for (RequestLog r : logs) {
+            names.add(r.getModel() == null || r.getModel().isBlank() ? MODEL_UNSPECIFIED : r.getModel());
+        }
+        List<String> sorted = new ArrayList<>(names);
+        java.util.Collections.sort(sorted);
+        return sorted;
     }
 
     /**
@@ -288,7 +319,7 @@ public class UsageLogService {
             if (outcome != null && !outcome.isBlank() && !outcome.equals(r.getOutcome())) {
                 continue;
             }
-            if (model != null && !model.isBlank() && !model.equals(r.getModel())) {
+            if (model != null && !model.isBlank() && !modelMatches(model, r.getModel())) {
                 continue;
             }
             filtered.add(r);
@@ -309,18 +340,27 @@ public class UsageLogService {
     /**
      * 全站统计卡数据（14 天保留窗口内，与参考站「调用流水」顶部统计卡对应）：
      * 调用总数、成功、失败、超时、总 token、输入/输出 token、总费用。
+     * <p>
+     * W238：与明细表/导出同口径支持状态/模型筛选——用户一筛，统计卡随之变化，
+     * 不再「纹丝不动像没生效」（b21 根因②）。
      */
-    public Totals totals() {
+    public Totals totals(String outcome, String model) {
         List<RequestLog> logs = loadAll();
         Totals t = new Totals();
         for (RequestLog r : logs) {
+            if (outcome != null && !outcome.isBlank() && !outcome.equals(r.getOutcome())) {
+                continue;
+            }
+            if (model != null && !model.isBlank() && !modelMatches(model, r.getModel())) {
+                continue;
+            }
             t.total++;
-            String outcome = r.getOutcome();
+            String rowOutcome = r.getOutcome();
             Integer httpStatus = r.getHttpStatus();
-            boolean admitted = RequestLog.OUTCOME_ADMITTED.equals(outcome);
+            boolean admitted = RequestLog.OUTCOME_ADMITTED.equals(rowOutcome);
             if (admitted && httpStatus != null && httpStatus >= 200 && httpStatus < 300) {
                 t.success++;
-            } else if (RequestLog.OUTCOME_FORWARD_ERROR.equals(outcome)
+            } else if (RequestLog.OUTCOME_FORWARD_ERROR.equals(rowOutcome)
                     || (httpStatus != null && httpStatus >= 400)) {
                 t.failure++;
             }
@@ -377,6 +417,17 @@ public class UsageLogService {
                 .get()
                 .toObjectList();
         return logs == null ? List.of() : logs;
+    }
+
+    /**
+     * 模型筛选匹配：哨兵 {@link #MODEL_UNSPECIFIED} 命中「模型为 null/空串」的流水，
+     * 其余按字面量相等匹配。修复「下拉选 (未指定模型) 恒空」的失配（b21 根因①）。
+     */
+    private static boolean modelMatches(String filter, String actual) {
+        if (MODEL_UNSPECIFIED.equals(filter)) {
+            return actual == null || actual.isBlank();
+        }
+        return filter.equals(actual);
     }
 
     /** 归属用户名（无归属返回 "(匿名)"） */

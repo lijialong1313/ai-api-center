@@ -136,26 +136,26 @@
                 <div class="md-field--grid">
                     <div class="md-field">
                         <label>学工号</label>
-                        <input class="md-input" type="text" name="staffNo" placeholder="例如：2023001" required>
+                        <mdui-text-field label="学工号" name="staffNo" placeholder="例如：2023001" required variant="outlined"></mdui-text-field>
                         <div class="md-hint">与统一身份认证系统一致的学工号</div>
                     </div>
                     <div class="md-field">
                         <label>姓名</label>
-                        <input class="md-input" type="text" name="name" placeholder="张三">
+                        <mdui-text-field label="姓名" name="name" placeholder="张三" variant="outlined"></mdui-text-field>
                         <div class="md-hint">可留空，首次登录自动从认证系统补全</div>
                     </div>
                     <div class="md-field md-field--full">
                         <label>角色</label>
-                        <select class="md-select" name="role">
-                            <option value="admin">管理员</option>
-                            <option value="user">普通用户</option>
-                        </select>
+                        <mdui-select name="role" variant="outlined">
+                            <mdui-menu-item value="admin">管理员</mdui-menu-item>
+                            <mdui-menu-item value="user" selected>普通用户</mdui-menu-item>
+                        </mdui-select>
                     </div>
                 </div>
             </div>
             <div class="md-dialog-actions">
-                <button type="button" class="md-btn md-btn--text" onclick="mdToggleDialog('createUserDialog')">取消</button>
-                <button type="submit" class="md-btn">创建</button>
+                <mdui-button variant="text" onclick="mdToggleDialog('createUserDialog')">取消</mdui-button>
+                <mdui-button type="submit" variant="filled">创建</mdui-button>
             </div>
         </form>
     </div>
@@ -172,26 +172,26 @@
                 <div class="md-field--grid">
                     <div class="md-field">
                         <label>学工号</label>
-                        <input class="md-input" type="text" value="{{ $u->getStaffNo() }}" disabled>
+                        <mdui-text-field label="学工号" value="{{ $u->getStaffNo() }}" disabled variant="outlined"></mdui-text-field>
                         <div class="md-hint">创建后不可修改</div>
                     </div>
                     <div class="md-field">
                         <label>姓名</label>
-                        <input class="md-input" type="text" name="name" value="{{ $u->getName() }}" placeholder="未设置">
+                        <mdui-text-field label="姓名" name="name" value="{{ $u->getName() }}" placeholder="未设置" variant="outlined"></mdui-text-field>
                     </div>
                     <div class="md-field md-field--full">
                         <label>角色</label>
-                        <select class="md-select" name="role">
-                            <option value="admin" @if('admin' == $u->getRole())selected@endif>管理员</option>
-                            <option value="user" @if('user' == $u->getRole())selected@endif>普通用户</option>
-                        </select>
+                        <mdui-select name="role" variant="outlined">
+                            <mdui-menu-item value="admin" @if('admin' == $u->getRole())selected@endif>管理员</mdui-menu-item>
+                            <mdui-menu-item value="user" @if('user' == $u->getRole())selected@endif>普通用户</mdui-menu-item>
+                        </mdui-select>
                     </div>
                 </div>
                 <div class="md-hint" style="margin-top:4px">姓名与部门会在该用户下次登录时被统一身份认证返回的值覆盖（组织信息以认证系统为准）。</div>
             </div>
             <div class="md-dialog-actions">
-                <button type="button" class="md-btn md-btn--text" onclick="mdToggleDialog('editUserDialog-{{ $u->getId() }}')">取消</button>
-                <button type="submit" class="md-btn">保存</button>
+                <mdui-button variant="text" onclick="mdToggleDialog('editUserDialog-{{ $u->getId() }}')">取消</mdui-button>
+                <mdui-button type="submit" variant="filled">保存</mdui-button>
             </div>
         </form>
     </div>

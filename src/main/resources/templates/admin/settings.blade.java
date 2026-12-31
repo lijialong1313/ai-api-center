@@ -18,10 +18,10 @@
         <input type="hidden" name="key" value="gpu.health.fail_threshold">
         <div class="md-field">
             <label class="md-field-label">连续失败自动下线阈值（次）</label>
-            <input type="number" name="value" min="1" max="100" value="{{ $failThreshold }}" class="md-input" style="max-width: 200px;">
+            <mdui-text-field name="value" type="number" min="1" max="100" value="{{ $failThreshold }}" variant="outlined" style="max-width: 200px;"></mdui-text-field>
             <div class="md-hint">后端连续探测失败达到该次数后自动下线（enabled=false）；探测恢复后自动重新启用。当前值：{{ $failThreshold }}</div>
         </div>
-        <button type="submit" class="md-btn md-btn--tonal">保存阈值</button>
+        <mdui-button type="submit" variant="tonal">保存阈值</mdui-button>
     </form>
 
     <hr style="margin: 20px 0; border: none; border-top: 1px solid var(--md-outline-variant);">
@@ -30,16 +30,16 @@
         <input type="hidden" name="key" value="gpu.health.interval_seconds">
         <div class="md-field">
             <label class="md-field-label">自动健康检查间隔（秒）</label>
-            <input type="number" name="value" min="5" max="3600" value="{{ $healthInterval }}" class="md-input" style="max-width: 200px;">
+            <mdui-text-field name="value" type="number" min="5" max="3600" value="{{ $healthInterval }}" variant="outlined" style="max-width: 200px;"></mdui-text-field>
             <div class="md-hint">定时巡检的触发间隔（实际由调度器固定 30s 触发，内部按此值节流）。当前值：{{ $healthInterval }}</div>
         </div>
-        <button type="submit" class="md-btn md-btn--tonal">保存间隔</button>
+        <mdui-button type="submit" variant="tonal">保存间隔</mdui-button>
     </form>
 
     <hr style="margin: 20px 0; border: none; border-top: 1px solid var(--md-outline-variant);">
 
     <form method="post" action="/admin/settings/health-check" style="display:inline;">
-        <button type="submit" class="md-btn md-btn--outlined">立即触发一次健康巡检</button>
+        <mdui-button type="submit" variant="outlined">立即触发一次健康巡检</mdui-button>
     </form>
 </div>
 

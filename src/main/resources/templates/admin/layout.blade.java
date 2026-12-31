@@ -4,8 +4,11 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>@yield('title', '管理后台') · AI API Center</title>
+    <!-- MDUI 2 组件库（离线内联，无外部依赖；全局组件 + 主题令牌 + 图标） -->
+    <link rel="stylesheet" href="/mdui/mdui.css">
+    <script src="/mdui/mdui.global.js"></script>
     <style>
-        /* ============ Material Design 3 设计系统（离线内联，无外部依赖） ============ */
+        /* ============ 设计系统：MDUI 2 主题令牌（离线内联，与 MDUI 2 官方令牌同值） ============ */
         :root {
             --md-primary: #4355b9;
             --md-primary-hover: #3a4aa6;
@@ -58,7 +61,7 @@
         .mono { font-family: ui-monospace, SFMono-Regular, Consolas, "Courier New", monospace; font-size: 12.5px; }
         .muted { color: var(--md-on-surface-variant); }
 
-        /* ---------- 外壳与导航抽屉 ---------- */
+        /* ---------- 外壳与导航抽屉（MDUI 2 mdui-layout / navigation-drawer 骨架） ---------- */
         .md-shell { display: flex; min-height: 100vh; }
         .md-drawer {
             width: 256px; flex-shrink: 0; background: var(--md-surface);
@@ -388,66 +391,39 @@
     </style>
 </head>
 <body data-flash-message="">
-<div class="md-shell">
+<mdui-layout class="md-shell" style="display:block;">
     @if(!isset($portalLayout) || empty($portalLayout))
-    <aside class="md-drawer" id="mdDrawer">
+    <mdui-navigation-drawer contained class="md-drawer" id="mdDrawer" close-on-esc close-on-overlay-click>
         <div class="md-drawer-brand">
             <div class="md-logo">AI</div>
             <div class="md-brand-text">AI API Center<small>vLLM 排队中间件</small></div>
         </div>
-        <nav class="md-nav">
-            <a class="md-nav-item @if(isset($active) && $active == 'dashboard')md-nav-item--active@endif" href="/admin">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/></svg>
-                <span>控制台</span>
-            </a>
-            <a class="md-nav-item @if(isset($active) && $active == 'api-keys')md-nav-item--active@endif" href="/admin/api-keys">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.65 10C11.83 7.67 9.61 6 7 6c-3.31 0-6 2.69-6 6s2.69 6 6 6c2.61 0 4.83-1.67 5.65-4H17v4h4v-4h2v-4H12.65zM7 14c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z"/></svg>
-                <span>API Key 管理</span>
-            </a>
-            <a class="md-nav-item @if(isset($active) && $active == 'backends')md-nav-item--active@endif" href="/admin/backends">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13H4c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h16c.55 0 1-.45 1-1v-6c0-.55-.45-1-1-1zm-2 5H6v-2h12v2zM18 11H6c-.55 0-1-.45-1-1V4c0-.55.45-1 1-1h12c.55 0 1 .45 1 1v6c0 .55-.45 1-1 1zm-2-5H8v2h8V6z"/></svg>
-                <span>GPU 后端</span>
-            </a>
-            <a class="md-nav-item @if(isset($active) && $active == 'models')md-nav-item--active@endif" href="/admin/models">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3H3c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H3V5h18v14zM5 15h14v3H5zm0-4h14v3H5zm0-4h14v3H5z"/></svg>
-                <span>模型管理</span>
-            </a>
-            <a class="md-nav-item @if(isset($active) && $active == 'users')md-nav-item--active@endif" href="/admin/users">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
-                <span>管理员账号</span>
-            </a>
-            <a class="md-nav-item @if(isset($active) && $active == 'requests')md-nav-item--active@endif" href="/admin/requests">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 3h-1V1h-2v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11zM7 10h5v5H7z"/></svg>
-                <span>访问申请</span>
-            </a>
-            <a class="md-nav-item @if(isset($active) && $active == 'stats')md-nav-item--active@endif" href="/admin/stats">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9.2h3V19H5zM10.6 5h2.8v14h-2.8zm5.6 8H19v6h-2.8z"/></svg>
-                <span>用量统计</span>
-            </a>
-            <a class="md-nav-item @if(isset($active) && $active == 'usage')md-nav-item--active@endif" href="/admin/usage">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 8.5H13z"/></svg>
-                <span>调用流水</span>
-            </a>
-            <a class="md-nav-item @if(isset($active) && $active == 'settings')md-nav-item--active@endif" href="/admin/settings">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
-                <span>系统设置</span>
-            </a>
-        </nav>
+        <mdui-list class="md-nav">
+            <mdui-list-item href="/admin" icon="dashboard" @if(isset($active) && $active == 'dashboard')active @endif>控制台</mdui-list-item>
+            <mdui-list-item href="/admin/api-keys" icon="vpn_key" @if(isset($active) && $active == 'api-keys')active @endif>API Key 管理</mdui-list-item>
+            <mdui-list-item href="/admin/backends" icon="dns" @if(isset($active) && $active == 'backends')active @endif>GPU 后端</mdui-list-item>
+            <mdui-list-item href="/admin/models" icon="view_in_ar" @if(isset($active) && $active == 'models')active @endif>模型管理</mdui-list-item>
+            <mdui-list-item href="/admin/users" icon="group" @if(isset($active) && $active == 'users')active @endif>管理员账号</mdui-list-item>
+            <mdui-list-item href="/admin/requests" icon="event_available" @if(isset($active) && $active == 'requests')active @endif>访问申请</mdui-list-item>
+            <mdui-list-item href="/admin/stats" icon="bar_chart" @if(isset($active) && $active == 'stats')active @endif>用量统计</mdui-list-item>
+            <mdui-list-item href="/admin/usage" icon="receipt_long" @if(isset($active) && $active == 'usage')active @endif>调用流水</mdui-list-item>
+            <mdui-list-item href="/admin/settings" icon="settings" @if(isset($active) && $active == 'settings')active @endif>系统设置</mdui-list-item>
+        </mdui-list>
         <div class="md-drawer-foot">
             <div class="md-foot-card">
                 <div class="md-foot-title">快速接入</div>
                 <div class="md-foot-sub">新建 API Key → 添加 GPU 后端 → 客户端 baseURL 指向本服务 /v1</div>
             </div>
         </div>
-    </aside>
+    </mdui-navigation-drawer>
     <div class="md-scrim" onclick="mdToggleDrawer(false)"></div>
     @endif
-    <div class="md-main">
-        <header class="md-topbar">
+    <mdui-layout-main class="md-main">
+        <mdui-top-app-bar class="md-topbar">
             <button type="button" class="md-icon-btn md-topbar-burger" onclick="mdToggleDrawer()" aria-label="打开导航菜单">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z"/></svg>
             </button>
-            <h1 class="md-topbar-title">@yield('title', '管理后台')</h1>
+            <mdui-top-app-bar-title class="md-topbar-title">@yield('title', '管理后台')</mdui-top-app-bar-title>
             <div class="md-topbar-right">
                 @if(isset($user) && $user != null)
                 <div class="md-userchip">
@@ -464,18 +440,22 @@
                 </a>
                 @endif
             </div>
-        </header>
+        </mdui-top-app-bar>
         <main class="md-content">
             @yield('content')
         </main>
-    </div>
-</div>
+    </mdui-layout-main>
+</mdui-layout>
 <div id="mdToastHost"></div>
 <script>
 (function () {
     function esc(s) { var d = document.createElement('div'); d.textContent = (s === null || s === undefined) ? '' : String(s); return d.innerHTML; }
 
     window.mdToast = function (msg) {
+        // MDUI 2 snackbar（全局组件），失败兜底自绘 toast
+        if (window.mdui && window.mdui.snackbar) {
+            try { window.mdui.snackbar({ message: msg }); return; } catch (e) { /* 兜底 */ }
+        }
         var host = document.getElementById('mdToastHost');
         var t = document.createElement('div');
         t.className = 'md-toast';
@@ -511,6 +491,19 @@
     };
 
     window.mdConfirm = function (msg, title) {
+        // MDUI 2 原生 confirm（mdui-dialog 弹层，Promise：确认 resolve(true)、取消 reject）
+        if (window.mdui && window.mdui.confirm) {
+            return window.mdui.confirm({
+                headline: title || '确认操作',
+                description: msg,
+                confirmText: '确定',
+                cancelText: '取消',
+                stackedActions: true,
+                closeOnEsc: true,
+                closeOnOverlayClick: true,
+            }).then(function () { return true; }, function () { return false; });
+        }
+        // 兜底：自绘确认弹层（mdui 未加载时）
         return new Promise(function (resolve) {
             var ov = document.createElement('div');
             ov.className = 'md-dialog-overlay';
@@ -540,9 +533,16 @@
     };
 
     window.mdToggleDrawer = function (force) {
+        // MDUI 2 navigation-drawer：用 open 属性驱动开合（组件自带遮罩/动画）
+        var drawer = document.getElementById('mdDrawer');
+        if (drawer && drawer.hasAttribute && drawer.hasAttribute('contained')) {
+            var open = (force === undefined) ? !drawer.open : !!force;
+            drawer.open = open;
+            return;
+        }
         var b = document.body;
-        var open = (force === undefined) ? !b.classList.contains('md-drawer-open') : !!force;
-        b.classList.toggle('md-drawer-open', open);
+        var open2 = (force === undefined) ? !b.classList.contains('md-drawer-open') : !!force;
+        b.classList.toggle('md-drawer-open', open2);
     };
 
     // 密码框明文/密文切换（上游 API Key 等字段用；不预填掩码，避免掩码被原样提交覆盖真值）
@@ -556,12 +556,6 @@
         if (on) { on.style.display = toText ? 'none' : ''; }
         if (off) { off.style.display = toText ? '' : 'none'; }
     };
-
-    // 一键自动创建确认：mdConfirm 返回 Promise，直接写在 onsubmit 里会恒 truthy（取消也
-    // 继续默认提交，且回调里又手动 submit → 双提交）。改为 onsubmit 返回 mdAutoCreateConfirm()，
-    // 它返回 false 阻止默认提交，用户点「确定」后才手动提交一次。
-    // 注：该函数只服务模型管理页的「一键自动创建」表单，文案含管理词，
-    // 因此定义在 models.blade 的 section 内，不放在公共布局（门户页不渲染）。
 
     document.addEventListener('click', function (e) {
         var t = e.target;

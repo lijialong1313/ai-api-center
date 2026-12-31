@@ -39,12 +39,12 @@
                 <td class="md-cell-actions">
                     <form method="post" action="/admin/requests/approve" style="display:inline;">
                         <input type="hidden" name="id" value="{{ $req->getId() }}">
-                        <button type="submit" class="md-btn md-btn--sm md-btn--tonal">批准</button>
+                        <mdui-button type="submit" variant="tonal">批准</mdui-button>
                     </form>
                     <form method="post" action="/admin/requests/reject" style="display:inline;">
                         <input type="hidden" name="id" value="{{ $req->getId() }}">
                         <input type="hidden" name="reviewNote" value="管理员驳回">
-                        <button type="submit" class="md-btn md-btn--sm md-btn--danger">驳回</button>
+                        <mdui-button type="submit" variant="text" style="color:var(--md-error);">驳回</mdui-button>
                     </form>
                 </td>
             </tr>

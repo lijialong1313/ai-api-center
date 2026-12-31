@@ -16,7 +16,7 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
             复制
         </button>
-        <button type="button" class="md-btn md-btn--text md-btn--sm" onclick="document.getElementById('newKeyCard').style.display='none'">知道了</button>
+        <mdui-button variant="text" onclick="document.getElementById('newKeyCard').style.display='none'">知道了</mdui-button>
     </div>
 </div>
 @endif
@@ -38,10 +38,10 @@
         </div>
         <div style="display:flex;align-items:center;gap:10px">
             <span class="md-chip md-chip--neutral">共 {{ $keyTotal }} 个</span>
-            <button type="button" class="md-btn" onclick="mdToggleDialog('createKeyDialog')">
+            <mdui-button variant="filled" icon="add" onclick="mdToggleDialog('createKeyDialog')">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
                 新建 API Key
-            </button>
+            </mdui-button>
         </div>
     </div>
 </div>
@@ -158,10 +158,10 @@
     <div class="md-empty-title">还没有 API Key</div>
     <div class="md-empty-sub">创建第一个 Key，客户端即可通过本服务接入 vLLM 后端。</div>
     <div style="margin-top:16px">
-        <button type="button" class="md-btn" onclick="mdToggleDialog('createKeyDialog')">
+        <mdui-button variant="filled" icon="add" onclick="mdToggleDialog('createKeyDialog')">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
             新建 API Key
-        </button>
+        </mdui-button>
     </div>
 </div>
 @endif
@@ -174,50 +174,50 @@
             <div class="md-dialog-body" style="margin-bottom:0">
                 <div class="md-field">
                     <label for="newKeyLabel">名称 / 用途</label>
-                    <input class="md-input" type="text" id="newKeyLabel" name="label" placeholder="例如：教务系统、算法组-DSH" required>
+                    <mdui-text-field name="label" placeholder="例如：教务系统、算法组-DSH" required variant="outlined"></mdui-text-field>
                     <div class="md-hint">便于识别的名称</div>
                 </div>
                 <div class="md-field--grid">
                     <div class="md-field">
                         <label for="newKeyWeight">权重</label>
-                        <input class="md-input" type="number" id="newKeyWeight" name="weight" value="1" min="0" max="9">
+                        <mdui-text-field name="weight" type="number" value="1" min="0" max="9" variant="outlined"></mdui-text-field>
                         <div class="md-hint">0-9，越大分到越多；0=无额外份额（仍可调度）</div>
                     </div>
                     <div class="md-field">
                         <label for="newKeyLevel">等级</label>
-                        <input class="md-input" type="number" id="newKeyLevel" name="level" value="0" min="0" max="99">
+                        <mdui-text-field name="level" type="number" value="0" min="0" max="99" variant="outlined"></mdui-text-field>
                         <div class="md-hint">后端等级门槛：只能使用 min_level ≤ 该值的后端</div>
                     </div>
                     <div class="md-field md-field--full">
                         <label for="newKeyConcurrency">会话并发</label>
-                        <input class="md-input" type="number" id="newKeyConcurrency" name="concurrency" value="1" min="1" max="32">
+                        <mdui-text-field name="concurrency" type="number" value="1" min="1" max="32" variant="outlined"></mdui-text-field>
                         <div class="md-hint">同一会话最大在途请求数，默认 1 即串行</div>
                     </div>
                     <div class="md-field">
                         <label for="newKeyQuota">日 token 配额</label>
-                        <input class="md-input" type="number" id="newKeyQuota" name="quotaTokens" value="0" min="0">
+                        <mdui-text-field name="quotaTokens" type="number" value="0" min="0" variant="outlined"></mdui-text-field>
                         <div class="md-hint">当日 prompt+completion 累计上限，0=不限；超限 429</div>
                     </div>
                     <div class="md-field">
                         <label for="newKeyRpm">RPM（每分钟请求数）</label>
-                        <input class="md-input" type="number" id="newKeyRpm" name="rpmLimit" value="0" min="0">
+                        <mdui-text-field name="rpmLimit" type="number" value="0" min="0" variant="outlined"></mdui-text-field>
                         <div class="md-hint">每分钟请求数上限，0=不限；超限 429</div>
                     </div>
                     <div class="md-field md-field--full">
                         <label for="newKeyTpm">TPM（每分钟 token 数）</label>
-                        <input class="md-input" type="number" id="newKeyTpm" name="tpmLimit" value="0" min="0">
+                        <mdui-text-field name="tpmLimit" type="number" value="0" min="0" variant="outlined"></mdui-text-field>
                         <div class="md-hint">每分钟 token 数上限，0=不限；超限 429</div>
                     </div>
                     <div class="md-field md-field--full">
                         <label for="newKeyMaxContext">上下文上限（token）</label>
-                        <input class="md-input" type="number" id="newKeyMaxContext" name="maxContextLength" min="0" placeholder="留空或 0 = 不限">
+                        <mdui-text-field name="maxContextLength" type="number" min="0" placeholder="留空或 0 = 不限" variant="outlined"></mdui-text-field>
                         <div class="md-hint">选档时只考虑 context_length ≤ 该值的模型档位；仅管理端可配置，用户端不可见后端与并发档位</div>
                     </div>
                 </div>
             </div>
             <div class="md-dialog-actions">
-                <button type="button" class="md-btn md-btn--text" onclick="mdToggleDialog('createKeyDialog')">取消</button>
-                <button type="submit" class="md-btn">生成 Key</button>
+                <mdui-button variant="text" onclick="mdToggleDialog('createKeyDialog')">取消</mdui-button>
+                <mdui-button type="submit" variant="filled">生成 Key</mdui-button>
             </div>
         </form>
     </div>
@@ -233,50 +233,50 @@
             <div class="md-dialog-body" style="margin-bottom:0">
                 <div class="md-field">
                     <label>名称 / 用途</label>
-                    <input class="md-input" type="text" name="label" value="{{ $key->getLabel() }}" placeholder="未命名">
+                    <mdui-text-field name="label" value="{{ $key->getLabel() }}" placeholder="未命名" variant="outlined"></mdui-text-field>
                     <div class="md-hint">便于识别的名称</div>
                 </div>
                 <div class="md-field--grid">
                     <div class="md-field">
                         <label>权重</label>
-                        <input class="md-input" type="number" name="weight" value="{{ $key->getWeight() }}" min="0" max="9">
+                        <mdui-text-field name="weight" type="number" value="{{ $key->getWeight() }}" min="0" max="9" variant="outlined"></mdui-text-field>
                         <div class="md-hint">0-9，越大分到越多；0=无额外份额（仍可调度）</div>
                     </div>
                     <div class="md-field">
                         <label>等级</label>
-                        <input class="md-input" type="number" name="level" value="{{ $key->getLevel() }}" min="0" max="99">
+                        <mdui-text-field name="level" type="number" value="{{ $key->getLevel() }}" min="0" max="99" variant="outlined"></mdui-text-field>
                         <div class="md-hint">后端等级门槛：只能使用 min_level ≤ 该值的后端</div>
                     </div>
                     <div class="md-field md-field--full">
                         <label>会话并发</label>
-                        <input class="md-input" type="number" name="concurrency" value="{{ $key->getConcurrency() }}" min="1" max="32">
+                        <mdui-text-field name="concurrency" type="number" value="{{ $key->getConcurrency() }}" min="1" max="32" variant="outlined"></mdui-text-field>
                         <div class="md-hint">同一会话最大在途请求数，默认 1 即串行</div>
                     </div>
                     <div class="md-field">
                         <label>日 token 配额</label>
-                        <input class="md-input" type="number" name="quotaTokens" value="{{ $key->getQuotaTokens() }}" min="0">
+                        <mdui-text-field name="quotaTokens" type="number" value="{{ $key->getQuotaTokens() }}" min="0" variant="outlined"></mdui-text-field>
                         <div class="md-hint">当日 prompt+completion 累计上限，0=不限；超限 429</div>
                     </div>
                     <div class="md-field">
                         <label>RPM（每分钟请求数）</label>
-                        <input class="md-input" type="number" name="rpmLimit" value="{{ $key->getRpmLimit() }}" min="0">
+                        <mdui-text-field name="rpmLimit" type="number" value="{{ $key->getRpmLimit() }}" min="0" variant="outlined"></mdui-text-field>
                         <div class="md-hint">每分钟请求数上限，0=不限；超限 429</div>
                     </div>
                     <div class="md-field md-field--full">
                         <label>TPM（每分钟 token 数）</label>
-                        <input class="md-input" type="number" name="tpmLimit" value="{{ $key->getTpmLimit() }}" min="0">
+                        <mdui-text-field name="tpmLimit" type="number" value="{{ $key->getTpmLimit() }}" min="0" variant="outlined"></mdui-text-field>
                         <div class="md-hint">每分钟 token 数上限，0=不限；超限 429</div>
                     </div>
                     <div class="md-field md-field--full">
                         <label>上下文上限（token）</label>
-                        <input class="md-input" type="number" name="maxContextLength" value="{{ $key->getMaxContextLength() }}" min="0" placeholder="留空或 0 = 不限">
+                        <mdui-text-field name="maxContextLength" type="number" value="{{ $key->getMaxContextLength() }}" min="0" placeholder="留空或 0 = 不限" variant="outlined"></mdui-text-field>
                         <div class="md-hint">留空或填 0 表示不限；仅管理端可配置，用户端不可见后端与并发档位</div>
                     </div>
                 </div>
             </div>
             <div class="md-dialog-actions">
-                <button type="button" class="md-btn md-btn--text" onclick="mdToggleDialog('editKeyDialog-{{ $key->getId() }}')">取消</button>
-                <button type="submit" class="md-btn">保存</button>
+                <mdui-button variant="text" onclick="mdToggleDialog('editKeyDialog-{{ $key->getId() }}')">取消</mdui-button>
+                <mdui-button type="submit" variant="filled">保存</mdui-button>
             </div>
         </form>
     </div>

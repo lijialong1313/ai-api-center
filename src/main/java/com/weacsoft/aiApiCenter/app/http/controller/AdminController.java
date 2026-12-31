@@ -1639,6 +1639,9 @@ public class AdminController {
      * 筛选参数：{@code outcome}（状态）、{@code model}（模型）、{@code key}（Key 主键，
      * 传了则只看该 Key 的明细）、{@code page}（页码，1 起）。顶部统计卡与参考站
      * 「调用流水」对应：调用总数 / 成功 / 失败 / 超时 / 总 token / 输入 / 输出 token。
+     * <p>
+     * W238：统计卡与按 Key 聚合同明细表/导出同口径响应筛选；模型下拉哨兵
+     * 「(未指定模型)」能真正命中模型为空的流水（见 {@link UsageLogService#modelMatches}）。
      */
     public Response usage(Request request) {
         String outcome = trimToNull(request.query("outcome"));
@@ -1646,14 +1649,11 @@ public class AdminController {
         String keyParam = trimToNull(request.query("key"));
         int page = parseIntOrDefault(request.query("page"), 1);
 
-        UsageLogService.Totals totals = usageLogService.totals();
-        Map<Long, UsageLogService.KeyUsage> byKey = usageLogService.byApiKey();
-        // 模型下拉选项：流水里出现过的模型（去重，含空值归为「未指定模型」）
-        List<String> modelOptions = usageLogService.exportAll(null, null).stream()
-                .map(r -> r.getModel() == null || r.getModel().isBlank() ? "(未指定模型)" : r.getModel())
-                .distinct()
-                .sorted()
-                .toList();
+        UsageLogService.Totals totals = usageLogService.totals(outcome, model);
+        Map<Long, UsageLogService.KeyUsage> byKey = usageLogService.byApiKey(outcome, model);
+        // 模型下拉选项：流水里出现过的模型（去重，空值归为哨兵「(未指定模型)」，
+        // W238 修复：哨兵由 UsageLogService.MODEL_UNSPECIFIED 定义，筛选侧能真正命中）
+        List<String> modelOptions = usageLogService.modelOptions();
 
         // URL 安全的预编码查询值（outcome/model/key 均为 ASCII 枚举或数字，
         // 但导出/分页链接直接拼接，统一编码防意外字符破坏 href）
@@ -1704,7 +1704,7 @@ public class AdminController {
         String outcome = trimToNull(request.query("outcome"));
         String model = trimToNull(request.query("model"));
         List<RequestLog> rows = usageLogService.exportAll(outcome, model);
-        Map<Long, UsageLogService.KeyUsage> byKey = usageLogService.byApiKey();
+        Map<Long, UsageLogService.KeyUsage> byKey = usageLogService.byApiKey(outcome, model);
 
         StringBuilder csv = new StringBuilder("\uFEFF");   // BOM：Excel 识别 UTF-8
         csv.append("时间,Key,模型,状态,HTTP状态,输入token,输出token,费用,耗时ms,来源IP\n");

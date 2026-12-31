@@ -47,8 +47,8 @@
                 <td class="md-cell-actions">
                     <form method="post" action="/admin/users-manage/weight" style="display:inline-flex; align-items:center; gap:6px;">
                         <input type="hidden" name="id" value="{{ $u->getId() }}">
-                        <input type="number" name="weight" min="0" max="9" value="{{ $u->getWeight() }}" class="md-input" style="width:64px; padding:6px 8px;">
-                        <button type="submit" class="md-btn md-btn--sm md-btn--tonal">保存</button>
+                        <mdui-text-field name="weight" type="number" min="0" max="9" value="{{ $u->getWeight() }}" variant="outlined" style="width:72px;"></mdui-text-field>
+                        <mdui-button type="submit" variant="tonal">保存</mdui-button>
                     </form>
                 </td>
             </tr>

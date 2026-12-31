@@ -27,12 +27,12 @@
             @endif
             <form method="post" action="/admin/models/auto-create" id="autoCreateForm"
                   onsubmit="return mdAutoCreateConfirm()">
-                <button type="submit" class="md-btn md-btn--tonal" id="autoCreateBtn">
+                <mdui-button type="submit" variant="tonal" id="autoCreateBtn">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
                     自动创建全部探测模型
-                </button>
+                </mdui-button>
             </form>
-            <button type="button" class="md-btn md-btn--tonal" onclick="mdToggleDialog('createModelDialog')">＋ 新增档位</button>
+            <mdui-button variant="tonal" onclick="mdToggleDialog('createModelDialog')">＋ 新增档位</mdui-button>
         </div>
     </div>
 </div>
@@ -48,7 +48,7 @@
             </div>
         </div>
         <form method="post" action="/admin/models/apply-example-tiers">
-            <button type="submit" class="md-btn md-btn--tonal">应用示例档位</button>
+            <mdui-button type="submit" variant="tonal">应用示例档位</mdui-button>
         </form>
     </div>
 </div>
@@ -62,7 +62,7 @@
                 <h2 class="md-card-title">后端模型聚合候选</h2>
                 <div class="md-hint" style="margin-top:4px">勾选需要入库的候选，点「确认入库」；已存在的 (模型名, 上下文) 自动跳过。</div>
             </div>
-            <button type="submit" class="md-btn">确认入库</button>
+            <mdui-button type="submit" variant="filled">确认入库</mdui-button>
         </div>
         <table class="md-table">
             <thead>
@@ -272,42 +272,42 @@
             <div class="md-field md-field--grid">
                 <div class="md-field">
                     <label class="md-label">模型名 *</label>
-                    <input type="text" name="modelName" class="md-input" required placeholder="如 deepseek-v3">
+                    <mdui-text-field name="modelName" required placeholder="如 deepseek-v3" variant="outlined"></mdui-text-field>
                 </div>
                 <div class="md-field">
                     <label class="md-label">展示名</label>
-                    <input type="text" name="displayName" class="md-input" placeholder="可空，缺省回退模型名">
+                    <mdui-text-field name="displayName" placeholder="可空，缺省回退模型名" variant="outlined"></mdui-text-field>
                 </div>
                 <div class="md-field">
                     <label class="md-label">输入单价（每百万 token）</label>
-                    <input type="number" name="promptPricePerM" class="md-input" step="0.01" min="0" placeholder="可空=未定价">
+                    <mdui-text-field name="promptPricePerM" type="number" step="0.01" min="0" placeholder="可空=未定价" variant="outlined"></mdui-text-field>
                 </div>
                 <div class="md-field">
                     <label class="md-label">输出单价（每百万 token）</label>
-                    <input type="number" name="completionPricePerM" class="md-input" step="0.01" min="0" placeholder="可空=未定价">
+                    <mdui-text-field name="completionPricePerM" type="number" step="0.01" min="0" placeholder="可空=未定价" variant="outlined"></mdui-text-field>
                 </div>
                 <div class="md-field">
                     <label class="md-label">币种</label>
-                    <select name="currency" class="md-select">
-                        <option value="CNY">CNY（人民币）</option>
-                        <option value="USD">USD（美元）</option>
-                    </select>
+                    <mdui-select name="currency" variant="outlined">
+                        <mdui-menu-item value="CNY">CNY（人民币）</mdui-menu-item>
+                        <mdui-menu-item value="USD">USD（美元）</mdui-menu-item>
+                    </mdui-select>
                 </div>
                 <div class="md-field">
                     <label class="md-label">上下文长度</label>
-                    <input type="number" name="contextLength" class="md-input" step="1" min="0" placeholder="可空">
+                    <mdui-text-field name="contextLength" type="number" step="1" min="0" placeholder="可空" variant="outlined"></mdui-text-field>
                 </div>
                 <div class="md-field">
                     <label class="md-label">最大输出</label>
-                    <input type="number" name="maxOutputTokens" class="md-input" step="1" min="0" placeholder="可空">
+                    <mdui-text-field name="maxOutputTokens" type="number" step="1" min="0" placeholder="可空" variant="outlined"></mdui-text-field>
                 </div>
                 <div class="md-field">
                     <label class="md-label">最低等级</label>
-                    <input type="number" name="minLevel" class="md-input" step="1" min="0" placeholder="0=不限，越大要求越高">
+                    <mdui-text-field name="minLevel" type="number" step="1" min="0" placeholder="0=不限，越大要求越高" variant="outlined"></mdui-text-field>
                 </div>
                 <div class="md-field">
                     <label class="md-label">档位并发</label>
-                    <input type="number" name="tierConcurrency" class="md-input" step="1" min="0" placeholder="空=不限，按后端容量">
+                    <mdui-text-field name="tierConcurrency" type="number" step="1" min="0" placeholder="空=不限，按后端容量" variant="outlined"></mdui-text-field>
                 </div>
                 <div class="md-field">
                     <label class="md-label">输入类型</label>
@@ -357,8 +357,8 @@
                 </div>
             </div>
             <div class="md-dialog-actions">
-                <button type="button" class="md-btn md-btn--text" onclick="mdToggleDialog('createModelDialog')">取消</button>
-                <button type="submit" class="md-btn md-btn--tonal">＋ 添加模型</button>
+                <mdui-button variant="text" onclick="mdToggleDialog('createModelDialog')">取消</mdui-button>
+                <mdui-button type="submit" variant="tonal">＋ 添加模型</mdui-button>
             </div>
         </form>
     </div>
@@ -568,8 +568,8 @@
                             title="模型注册表未与具体 GPU 后端绑定，连通性测试请在「GPU 后端」页对相应后端执行"
                             onclick="mdToast('模型未绑定具体后端：请到「GPU 后端」页按后端执行「⚡ 测试模型」')">⚡ 测试模型</button>
                     <div style="display:flex;gap:8px">
-                        <button type="button" class="md-btn md-btn--text" onclick="mdToggleDialog('editModelDialog')">取消</button>
-                        <button type="submit" class="md-btn">保存</button>
+                        <mdui-button variant="text" onclick="mdToggleDialog('editModelDialog')">取消</mdui-button>
+                        <mdui-button type="submit" variant="filled">保存</mdui-button>
                     </div>
                 </div>
             </form>
@@ -600,8 +600,8 @@
                 </div>
             </div>
             <div class="md-dialog-actions">
-                <button type="button" class="md-btn md-btn--text" onclick="mdToggleDialog('duplicateTierDialog')">取消</button>
-                <button type="submit" class="md-btn">复制档位</button>
+                <mdui-button variant="text" onclick="mdToggleDialog('duplicateTierDialog')">取消</mdui-button>
+                <mdui-button type="submit" variant="filled">复制档位</mdui-button>
             </div>
         </form>
     </div>

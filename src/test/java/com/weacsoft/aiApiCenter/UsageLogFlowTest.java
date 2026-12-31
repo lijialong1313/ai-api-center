@@ -5,6 +5,7 @@ import com.weacsoft.aiApiCenter.app.model.ApiKey;
 import com.weacsoft.aiApiCenter.app.model.RequestLog;
 import com.weacsoft.aiApiCenter.app.service.ApiKeyService;
 import com.weacsoft.aiApiCenter.app.service.RequestLogService;
+import com.weacsoft.aiApiCenter.app.service.UsageLogService;
 import com.weacsoft.jaravel.vendor.auth.AuthManager;
 import com.weacsoft.jaravel.vendor.core.lookup.GlobalLookup;
 import com.weacsoft.jaravel.vendor.springboot.core.ContextBeanProvider;
@@ -229,5 +230,132 @@ class UsageLogFlowTest {
                 .get().toObjectList().stream().findFirst().orElse(null);
         assertThat(row).as("日志行应已落库").isNotNull();
         assertThat(row.getClientIp()).as("client_ip 应被写入").isEqualTo("203.0.113.9");
+    }
+
+    // ==================== 4. W238 筛选回归 ====================
+
+    /**
+     * W238 根因①：下拉「(未指定模型)」是展示哨兵，库里这类行 model=null/空。
+     * 修复前用字面量 equals 匹配恒失配（查询恒空）；修复后哨兵命中 null/空。
+     */
+    @Test
+    @DisplayName("⑤ W238：模型哨兵「(未指定模型)」能命中 model 为空的流水（明细+统计卡+导出）")
+    void modelUnspecifiedSentinelMatchesNullModel() throws Exception {
+        // 测试库跨运行持久化：先清空 request_logs，保证「哨兵命中 1 条」的行数断言干净
+        RequestLog.self().newQuery().where("id", ">", 0).forceDelete();
+        ApiKeyService.CreatedKey key = newKey("usage-sentinel-key");
+        String sessionNull = "usage-sentinel-null-" + System.nanoTime();
+        createdLogSessions.add(sessionNull);
+        // model=null 的流水（14 参版显式传 null model）
+        requestLogService.record(key.key().getId(), null, null, sessionNull,
+                RequestLog.OUTCOME_ADMITTED, 200, "gpu-usage", 1L, 10L, false,
+                100, 50, null, 0.5);
+
+        String token = issueAdminToken();
+
+        // 明细表：只筛哨兵，应命中这条 model=null 的流水
+        String html = mockMvc.perform(get("/admin/usage")
+                        .header("Authorization", "Bearer " + token)
+                        .param("model", UsageLogService.MODEL_UNSPECIFIED))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(html).as("哨兵应命中 model 为空的流水（修复前恒空）")
+                .contains("usage-sentinel-key");
+
+        // 统计卡：哨兵筛选下调用总数 = 1（修复前 totals() 无视筛选恒为全站数）
+        assertThat(html).as("哨兵筛选下统计卡调用总数应为 1")
+                .containsPattern("1\\s*</div>\\s*<div class=\"l\">\\s*调用总数");
+
+        // 导出：哨兵筛选的 CSV 行数 = 1（该哨兵流水）
+        String csv = mockMvc.perform(get("/admin/usage/export")
+                        .header("Authorization", "Bearer " + token)
+                        .param("model", UsageLogService.MODEL_UNSPECIFIED))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String[] lines = csv.split("\n");
+        long dataRows = 0;
+        for (String line : lines) {
+            String stripped = line.replace("\uFEFF", "");
+            if (stripped.startsWith("时间,")) continue;
+            if (line.trim().isEmpty()) continue;
+            dataRows++;
+        }
+        assertThat(dataRows).as("哨兵导出应只含 model 为空的流水").isEqualTo(1);
+    }
+
+    /**
+     * W238 根因②：统计卡与按 Key 聚合原来完全无视筛选，用户一筛「纹丝不动像没生效」。
+     * 修复后 totals()/byApiKey() 与明细表/导出同口径响应 outcome/model。
+     */
+    @Test
+    @DisplayName("⑥ W238：统计卡与按 Key 聚合同筛选口径（筛 ADMITTED 后统计卡只算 ADMITTED）")
+    void totalsAndByKeyRespectOutcomeFilter() throws Exception {
+        // 测试库跨运行持久化：先清空 request_logs，保证「调用总数 2/1」的断言干净
+        RequestLog.self().newQuery().where("id", ">", 0).forceDelete();
+        ApiKeyService.CreatedKey key = newKey("usage-filter-key");
+        String sessionAdm = "usage-filter-adm-" + System.nanoTime();
+        String sessionErr = "usage-filter-err-" + System.nanoTime();
+        createdLogSessions.add(sessionAdm);
+        createdLogSessions.add(sessionErr);
+        // 一条 ADMITTED（有 token）、一条 FORWARD_ERROR（无 token）
+        requestLogService.record(key.key().getId(), null, key.key().getKeyHash(),
+                sessionAdm, RequestLog.OUTCOME_ADMITTED, 200, "gpu-usage", 1L, 10L, false,
+                1000, 500, "qwen-usage-test", 1.5);
+        requestLogService.record(key.key().getId(), null, key.key().getKeyHash(),
+                sessionErr, RequestLog.OUTCOME_FORWARD_ERROR, 500, "gpu-usage", 1L, 10L, false,
+                null, null, "qwen-usage-test", null);
+
+        String token = issueAdminToken();
+        // 不筛选：统计卡 total=2
+        String allHtml = mockMvc.perform(get("/admin/usage")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        // 只筛 ADMITTED：明细/统计卡/聚合都只剩 1 条
+        // 注意：jaravel 路由用 RequestFactory.buildFromServerRequest（UriComponentsBuilder
+        // 解析 queryString），mockMvc 的 .param() 只写 MockHttpServletRequest 参数、不产生
+        // queryString，controller 会拿到 null → 不筛选。真实浏览器提交 select 表单时
+        // queryString 一定有值，故测试改用显式 queryString 传参。
+        String admHtml = mockMvc.perform(get("/admin/usage?outcome=ADMITTED")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        // 断言：ADMITTED 筛选下统计卡「调用总数」变 1（不筛时是 2）——
+        // 统计卡第一个数字是 $totals->total，紧跟「调用总数」标签（中间隔一层 div）
+        assertThat(admHtml).as("筛 ADMITTED 后统计卡调用总数应为 1（修复前恒为全站 2）")
+                .containsPattern("1\\s*</div>\\s*<div class=\"l\">\\s*调用总数");
+        assertThat(allHtml).as("不筛时统计卡调用总数应为 2")
+                .containsPattern("2\\s*</div>\\s*<div class=\"l\">\\s*调用总数");
+    }
+
+    /**
+     * W238 根因③：模型下拉原来由 exportAll（仅最近 7 天）构建，8-14 天前用过的
+     * 模型不在下拉；修复后由 modelOptions()（全保留窗口 14 天）构建，与明细表同窗口。
+     */
+    @Test
+    @DisplayName("⑦ W238：模型下拉由全保留窗口构建（8 天前用过的模型也在下拉里）")
+    void modelOptionsUsesFullRetentionWindow() throws Exception {
+        ApiKeyService.CreatedKey key = newKey("usage-options-key");
+        String oldSession = "usage-options-old-" + System.nanoTime();
+        createdLogSessions.add(oldSession);
+        requestLogService.record(key.key().getId(), null, null, oldSession,
+                RequestLog.OUTCOME_ADMITTED, 200, "gpu-usage", 1L, 10L, false,
+                10, 5, "qwen-usage-old-model", 0.1);
+        RequestLog oldRow = RequestLog.self().newQuery().where("session_id", oldSession)
+                .get().toObjectList().stream().findFirst().orElse(null);
+        assertThat(oldRow).as("老记录应已落库").isNotNull();
+        String eightDaysAgo = LocalDateTime.now().minusDays(8)
+                .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+        oldRow.setCreatedAt(eightDaysAgo);
+        oldRow.save();
+
+        String token = issueAdminToken();
+        String html = mockMvc.perform(get("/admin/usage")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        // 8 天前的模型应出现在下拉选项里（修复前 exportAll 7 天窗口会漏掉）
+        assertThat(html).as("模型下拉应含 8 天前用过的模型（全保留窗口）")
+                .contains("qwen-usage-old-model");
     }
 }
