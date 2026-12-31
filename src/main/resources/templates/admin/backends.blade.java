@@ -455,7 +455,7 @@
                         </div>
                     </div>
                     <div class="md-field md-field--full">
-                        <div class="md-reasoning-block" data-reasoning-level="">
+                        <div class="md-reasoning-block" data-reasoning-level="" oninput="mdStrengthChanged(this)" onchange="mdStrengthChanged(this)">
                             <div class="md-reasoning-top">
                                 <label>推理</label>
                                 <label class="md-switch" title="开启或关闭支持的思考强度">
@@ -534,7 +534,7 @@
                         </div>
                     </div>
                     <div class="md-field md-field--full">
-                        <div class="md-reasoning-block" data-reasoning-level="">
+                        <div class="md-reasoning-block" data-reasoning-level="" oninput="mdStrengthChanged(this)" onchange="mdStrengthChanged(this)">
                             <div class="md-reasoning-top">
                                 <label>推理</label>
                                 <label class="md-switch" title="开启或关闭支持的思考强度">
