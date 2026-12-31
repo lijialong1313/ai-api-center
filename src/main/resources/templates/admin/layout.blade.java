@@ -284,6 +284,15 @@
         .md-dialog-title { font-size: 20px; font-weight: 600; margin: 0 0 6px; }
         .md-dialog-body { font-size: 14px; color: var(--md-on-surface-variant); margin-bottom: 4px; line-height: 1.6; }
         .md-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+        /* W241 遗留修复：弹窗整体滚动时操作按钮（保存/取消）sticky 固定在底部，
+           内容超过 86vh 也不会被裁到滚动区外，用户无需滚到底就能点保存。 */
+        .md-dialog .md-dialog-actions {
+            position: sticky; bottom: -24px;
+            margin: 20px -24px -24px; padding: 12px 24px;
+            background: var(--md-surface-container-high);
+            border-top: 1px solid var(--md-outline-variant, #c9c9d3);
+            border-radius: 0 0 24px 24px;
+        }
 
         /* ---------- 横幅提示 ---------- */
         .md-banner {

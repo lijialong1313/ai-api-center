@@ -77,6 +77,19 @@ class W237ActionsRowLayoutTest {
     }
 
     @Test
+    @DisplayName("弹窗操作按钮 sticky 固定（W241 遗留：保存按钮不得被裁到滚动区外）")
+    void dialogActionsAreStickyVisible() throws Exception {
+        String html = mockMvc.perform(get("/admin/models"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(html)
+                .as("弹窗 .md-dialog-actions 必须 sticky 固定在底部，内容超过 86vh 时保存按钮不被裁出滚动区")
+                .contains(".md-dialog .md-dialog-actions")
+                .contains("position: sticky; bottom: -24px;");
+    }
+
+    @Test
     @DisplayName("模型管理页操作列渲染 4 个操作按钮（＋档位/复制档位/编辑/删除）")
     void modelsPageActionsColumnRendersAllButtons() throws Exception {
         seedModel();
